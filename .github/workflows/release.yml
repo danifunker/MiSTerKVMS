@@ -112,8 +112,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # kvms-jetkvm too: its signaling has to keep pinging on Windows (the
+      # JetKVM drops a session that's silent for 90 s).
       - name: Test core
-        run: cargo test -p kvms-core
+        run: cargo test -p kvms-core -p kvms-jetkvm
 
       - name: Import Developer ID certificate
         id: cert
@@ -223,8 +225,10 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      # kvms-jetkvm too: its signaling has to keep pinging on Windows (the
+      # JetKVM drops a session that's silent for 90 s).
       - name: Test core
-        run: cargo test -p kvms-core
+        run: cargo test -p kvms-core -p kvms-jetkvm
 
       - name: Build and package
         shell: pwsh
@@ -277,8 +281,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # kvms-jetkvm too: its signaling has to keep pinging on Windows (the
+      # JetKVM drops a session that's silent for 90 s).
       - name: Test core
-        run: cargo test -p kvms-core
+        run: cargo test -p kvms-core -p kvms-jetkvm
 
       - name: Build and package
         run: scripts/build-linux.sh

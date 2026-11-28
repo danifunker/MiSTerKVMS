@@ -283,6 +283,46 @@ mod tests {
         assert_eq!(rename_mids(&out, &numbered, &mids), sdp);
     }
 
+    /// The JetKVM drops a signaling socket that's silent for 90 s: the
+    /// client must ping on its own clock, with nothing coming in (this is
+    /// what failed on Windows). A fake JetKVM that never says anything.
+    #[test]
+    fn signaling_pings_while_nothing_comes_in() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(tcp).unwrap();
+            ws.get_ref().set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut pings = 0;
+            let until = Instant::now() + Duration::from_secs(3);
+            while pings < 2 && Instant::now() < until {
+                match ws.read() {
+                    Ok(tungstenite::Message::Text(t)) if t.as_str() == "ping" => {
+                        pings += 1;
+                        ws.send(tungstenite::Message::text("pong")).unwrap();
+                    }
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+            pings
+        });
+        let tcp = TcpStream::connect(addr).unwrap();
+        let (ws, _) = tungstenite::client(format!("ws://{addr}/webrtc/signaling/client"), tcp).unwrap();
+        ws.get_ref().set_nonblocking(true).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let client = thread::spawn(move || signal_loop(ws, tx, stop2, Duration::from_millis(300)));
+        let pings = server.join().unwrap();
+        stop.store(true, Ordering::Relaxed);
+        client.join().unwrap();
+        assert_eq!(pings, 2, "the client didn't ping on its own");
+        // A "pong" isn't news for the worker.
+        assert!(rx.try_iter().all(|c| !matches!(c, Cmd::Signal(_))));
+    }
+
     #[test]
     fn c_line_moves_up() {
         let sdp = "v=0\r\nm=video 9\r\na=mid:0\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:x";
@@ -419,19 +459,17 @@ impl Connection {
         let shared = Arc::new((Mutex::new(Shared { state: Some(State::Signaling), ..Default::default() }), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
 
-        // Signaling reader: answer, trickled candidates, pings. The timeout
-        // goes on the socket itself, not a clone: on Windows a cloned socket
-        // is a separate handle that may not share it, and then the reader
-        // blocks for good, never sends its ping, and the JetKVM ends the
-        // session after 90 s.
-        ws.get_ref()
-            .set_read_timeout(Some(Duration::from_millis(500)))
-            .map_err(|e| format!("signaling: {e}"))?;
+        // Signaling reader: answer, trickled candidates, pings. Non-blocking,
+        // so its ping goes out on a clock, whatever an OS does with read
+        // timeouts (on Windows a timeout set on a cloned socket didn't hold:
+        // the reader blocked for good, never pinged, and the JetKVM ended
+        // the session every 90 s).
+        ws.get_ref().set_nonblocking(true).map_err(|e| format!("signaling: {e}"))?;
         let sig_tx = tx.clone();
         let sig_stop = stop.clone();
         thread::Builder::new()
             .name("jetkvm-signal".into())
-            .spawn(move || signal_loop(ws, sig_tx, sig_stop))
+            .spawn(move || signal_loop(ws, sig_tx, sig_stop, SIGNAL_PING_EVERY))
             .map_err(|e| e.to_string())?;
 
         let decoder = Decoder::new().map_err(|e| format!("h264 decoder: {e}"))?;
@@ -681,7 +719,7 @@ fn tidy_answer(sdp: &str) -> String {
 /// after 90 s of silence).
 const SIGNAL_PING_EVERY: Duration = Duration::from_secs(20);
 
-fn signal_loop(mut ws: tungstenite::WebSocket<TcpStream>, tx: Sender<Cmd>, stop: Arc<AtomicBool>) {
+fn signal_loop(mut ws: tungstenite::WebSocket<TcpStream>, tx: Sender<Cmd>, stop: Arc<AtomicBool>, ping_every: Duration) {
     #[derive(Deserialize)]
     struct Msg {
         #[serde(rename = "type", default)]
@@ -696,12 +734,18 @@ fn signal_loop(mut ws: tungstenite::WebSocket<TcpStream>, tx: Sender<Cmd>, stop:
     // webrtc_websocket.c). Its web page sends "ping" (it answers "pong"):
     // do the same, well inside that.
     let mut pinged = Instant::now();
+    let would_block = |e: &tungstenite::Error| matches!(e, tungstenite::Error::Io(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut));
     while !stop.load(Ordering::Relaxed) {
-        if pinged.elapsed() >= SIGNAL_PING_EVERY {
+        if pinged.elapsed() >= ping_every {
             pinged = Instant::now();
-            if let Err(e) = ws.send(tungstenite::Message::text("ping")) {
-                let _ = tx.send(Cmd::SignalClosed(format!("signaling: {e}")));
-                return;
+            // Non-blocking: WouldBlock means it's queued; the flush below sends it.
+            match ws.send(tungstenite::Message::text("ping")) {
+                Ok(()) => {}
+                Err(e) if would_block(&e) => {}
+                Err(e) => {
+                    let _ = tx.send(Cmd::SignalClosed(format!("signaling: {e}")));
+                    return;
+                }
             }
         }
         match ws.read() {
@@ -732,13 +776,27 @@ fn signal_loop(mut ws: tungstenite::WebSocket<TcpStream>, tx: Sender<Cmd>, stop:
                 return;
             }
             Ok(_) => {}
-            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(e) if would_block(&e) => {
+                // Nothing to read: send anything queued (a ping, a pong to a
+                // WebSocket ping), then look again shortly.
+                match ws.flush() {
+                    Ok(()) => {}
+                    Err(e) if would_block(&e) => {}
+                    Err(e) => {
+                        let _ = tx.send(Cmd::SignalClosed(format!("signaling: {e}")));
+                        return;
+                    }
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
             Err(e) => {
                 let _ = tx.send(Cmd::SignalClosed(format!("signaling: {e}")));
                 return;
             }
         }
     }
+    let _ = ws.get_ref().set_nonblocking(false);
+    let _ = ws.get_ref().set_read_timeout(Some(Duration::from_millis(300)));
     let _ = ws.close(None);
     let _ = ws.flush();
     // Let the close frame go out before the socket drops.
