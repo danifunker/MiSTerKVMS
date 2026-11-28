@@ -54,7 +54,9 @@ The JetKVM's own login is plain HTTP on the LAN; that's the device (its web page
 
 **The picture stops after about 90 seconds, then comes back.** Fixed: the JetKVM closes a signaling connection that sends it nothing for 90 s, and the session with it. The client now sends "ping" every 20 s (as the JetKVM's web page does), and ends its session as soon as the JetKVM closes the connection, so the capture server or app reconnects at once.
 
-**Another viewer took over / the picture stops.** A JetKVM has one session: opening its web page, or another app connecting directly, disconnects the current one. Use the capture server when more than one person watches.
+**Another viewer took over / "in use by another viewer".** A JetKVM has one session: opening its web page, or another app connecting directly, disconnects the current one (the JetKVM says so: an `other-session-connected` message, then close code 4001). After that, nothing grabs it back on its own: the capture server, an app's reconnects and previews check the JetKVM's `/webrtc/stats` first and wait while another viewer has a session, looking again every 5 s (server) or 2 s (apps), and connect once it's free. To take it anyway: **Take back** on the stream in the setup page, or open the host in an app (opening a host counts as asking for it). **Turn off** on the stream lets go of the JetKVM completely.
+
+**Previews.** The setup page never opens a JetKVM just to show a picture: a running stream shows its own picture, and a JetKVM's card and the stream editor have a **Show picture** button, which only connects if nobody's using the JetKVM. The apps' host-list pictures of capture server streams come from the stream, not the JetKVM; a JetKVM host opened directly keeps the picture from when it was last open.
 
 **Keys repeat or stick.** The client sends one press and one release per key (hidrpc type `0x05`). On the Mini, a full keyboard report with no keys did not release them.
 

@@ -10,7 +10,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-pub use kvms_jetkvm::{address_key, no_picture_help, scan, set_password, shared, Connection, Found, State, POINTER_MAX};
+pub use kvms_jetkvm::{address_key, is_in_use, no_picture_help, scan, set_password, shared, take_back, Connection, Found, State, IN_USE, POINTER_MAX};
 
 use crate::{clock, CaptureError, PixelFormat, VideoFormat, VideoFrame};
 
@@ -22,6 +22,7 @@ const FIRST_PICTURE: Duration = Duration::from_secs(10);
 pub(crate) struct Reader {
     /// Shared with the JetKVM's keyboard and mouse, if a session uses them.
     conn: Arc<Connection>,
+    address: String,
     last: u64,
     /// The first picture, read while opening to learn the size.
     first: Option<VideoFrame>,
@@ -53,7 +54,7 @@ impl Reader {
         let number = first.number;
         let first = to_frame(first);
         let format = VideoFormat { pixel: PixelFormat::Bgra, width: first.width, height: first.height, fps: 30.0 };
-        Ok((Self { conn, last: number, first: Some(first) }, format))
+        Ok((Self { conn, address: address.to_string(), last: number, first: Some(first) }, format))
     }
 
     pub(crate) fn next_frame(&mut self, timeout: Duration) -> Result<Option<VideoFrame>, CaptureError> {
@@ -66,7 +67,8 @@ impl Reader {
                 Ok(Some(to_frame(f)))
             }
             Ok(None) => Ok(None),
-            Err(why) => Err(CaptureError::Lost(why)),
+            // Its own words (`is_in_use` finds "in use by another viewer").
+            Err(why) => Err(CaptureError::Other(format!("JetKVM {}: {why}", self.address))),
         }
     }
 }

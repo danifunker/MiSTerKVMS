@@ -20,6 +20,8 @@ use crate::config::StreamConfig;
 use crate::log;
 
 const RETRY: Duration = Duration::from_secs(2);
+/// How often a JetKVM stream checks whether another viewer let it go.
+const IN_USE_RETRY: Duration = Duration::from_secs(5);
 const NO_SIGNAL_AFTER: Duration = Duration::from_secs(1);
 /// Distinct picture sizes encoded at once (docs/CAPTURE-SERVER.md §6).
 const MAX_PIPELINES: usize = 3;
@@ -88,6 +90,9 @@ pub struct StreamStatus {
     pub signal: bool,
     /// Why there's no picture ("in use by another app", ...); empty if fine.
     pub error: String,
+    /// A JetKVM stream waiting while another viewer has the JetKVM (its
+    /// web page, an app): the page offers "Take back".
+    pub jetkvm_in_use: bool,
     pub measured_fps: f64,
     pub audio_rate: u32,
     pub audio_channels: u32,
@@ -343,6 +348,7 @@ impl Stream {
             }
             st.error = error.to_string();
         }
+        st.jetkvm_in_use = kvms_capture::jetkvm::is_in_use(error);
     }
 
     fn set_signal(&self, signal: bool) {
@@ -410,9 +416,14 @@ fn capture_loop(stream: Arc<Stream>) {
         let mut cap = match opened {
             Ok(c) => c,
             Err(e) => {
-                stream.set_error(&describe(&e));
+                let text = describe(&e);
+                stream.set_error(&text);
                 stream.set_signal(false);
-                wait(&stream, RETRY);
+                // A JetKVM someone else is using: look again a little less
+                // often (each look is a request to it) until it's free, or
+                // until the page's "Take back".
+                let in_use = kvms_capture::jetkvm::is_in_use(&text);
+                wait(&stream, if in_use { IN_USE_RETRY } else { RETRY });
                 continue;
             }
         };

@@ -428,6 +428,12 @@ impl Controller {
             s.generation += 1;
             s.route_internet = false;
             let observer = Arc::new(Observer { inner: Arc::downgrade(&self.inner), generation: s.generation });
+            // Opening a JetKVM host is asking for it: take it even if another
+            // viewer has it. Reconnects after that wait until it's free
+            // (kvms_jetkvm::is_in_use), so they don't fight over it.
+            if let Some(address) = profile.jetkvm_address() {
+                kvms_capture::jetkvm::take_back(&address);
+            }
             if profile.source_kind() == SourceKind::Capture && profile.stream.trim().is_empty() {
                 if profile.mister_host.trim().is_empty() {
                     s.connection = ConnectionState::Disconnected { reason: "no capture stream chosen".into() };

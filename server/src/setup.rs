@@ -132,6 +132,27 @@ fn handle(server: Arc<Server>, mut request: Request) {
                 error(403, "wrong password")
             }
         }
+        // A JetKVM stream waiting on another viewer: take the JetKVM now.
+        (Method::Post, "/api/take-back") => {
+            if !authorised {
+                error(403, "wrong password")
+            } else {
+                match read_json::<serde_json::Value>(&mut request) {
+                    Ok(v) => {
+                        let name = v["name"].as_str().unwrap_or_default().to_string();
+                        match config::load_streams(server.dir()).streams.iter().find(|s| s.name == name).and_then(|s| s.jetkvm()) {
+                            Some(address) => {
+                                kvms_capture::jetkvm::take_back(&address);
+                                crate::log(&format!("stream '{name}': taking the JetKVM back"));
+                                json_response(json!({ "ok": true }))
+                            }
+                            None => error(400, "no JetKVM stream by that name"),
+                        }
+                    }
+                    Err(e) => error(400, &e),
+                }
+            }
+        }
         (Method::Post, "/api/streams") => {
             if !authorised {
                 error(403, "wrong password")

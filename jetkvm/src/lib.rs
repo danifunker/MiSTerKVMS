@@ -116,6 +116,42 @@ fn live() -> &'static Mutex<HashMap<String, Weak<Connection>>> {
     L.get_or_init(Default::default)
 }
 
+/// Says another viewer has the JetKVM (`is_in_use`).
+pub const IN_USE: &str = "the JetKVM is in use by another viewer (its web page or another app)";
+
+/// Is `reason` (an error or a `State::Closed` reason) "in use by another
+/// viewer"? Then don't reconnect until it's free, or until `take_back`.
+pub fn is_in_use(reason: &str) -> bool {
+    reason.contains(IN_USE)
+}
+
+fn take_backs() -> &'static Mutex<HashSet<String>> {
+    static T: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    T.get_or_init(Default::default)
+}
+
+/// The next `shared` connection to `address` takes the JetKVM even if
+/// another viewer has it (a "Take back" button; an app opening the host).
+pub fn take_back(address: &str) {
+    take_backs().lock().unwrap().insert(address_key(address));
+}
+
+/// Does another viewer have a session on the JetKVM right now? From its
+/// `/webrtc/stats` (needs the login cookie when it has a password). False
+/// when it can't tell: then this doesn't stand in the way.
+fn session_busy(host: &str, cookie: Option<&str>) -> bool {
+    let mut req = agent().get(format!("{}/webrtc/stats", http_base(host))).header("Origin", http_base(host));
+    if let Some(c) = cookie {
+        req = req.header("Cookie", format!("authToken={c}"));
+    }
+    let Ok(mut resp) = req.call() else { return false };
+    if resp.status() != 200 {
+        return false;
+    }
+    let Ok(stats) = resp.body_mut().read_json::<serde_json::Value>() else { return false };
+    stats["sessionActive"].as_bool() == Some(true) && stats["peerState"].as_str() == Some("connected")
+}
+
 /// The open connection to the JetKVM at `address`, or a new one (with
 /// `password(address)`). A JetKVM has one session, so its video (a capture
 /// device) and its keyboard and mouse (a session) share it; it closes when
@@ -128,7 +164,8 @@ pub fn shared(address: &str) -> Result<Arc<Connection>, String> {
             return Ok(c);
         }
     }
-    let c = Arc::new(Connection::connect(&key, password(&key).as_deref())?);
+    let take_over = take_backs().lock().unwrap().remove(&key);
+    let c = Arc::new(Connection::connect_with(&key, password(&key).as_deref(), take_over)?);
     l.retain(|_, w| w.strong_count() > 0);
     l.insert(key, Arc::downgrade(&c));
     Ok(c)
@@ -374,6 +411,13 @@ impl Connection {
     /// `:port`). Returns once signaling has started; follow progress with
     /// `state` / `wait_frame`.
     pub fn connect(host: &str, password: Option<&str>) -> Result<Self, String> {
+        Self::connect_with(host, password, true)
+    }
+
+    /// `connect`, but with `take_over` false it doesn't connect while
+    /// another viewer has the JetKVM (its web page, an app): it returns an
+    /// error `is_in_use` recognises instead of knocking them off.
+    pub fn connect_with(host: &str, password: Option<&str>, take_over: bool) -> Result<Self, String> {
         let st = status(host)?;
         if !st.is_setup {
             return Err(format!("{host}: JetKVM isn't set up yet; finish its setup in a browser first"));
@@ -389,6 +433,9 @@ impl Connection {
             },
             None => (None, None),
         };
+        if !take_over && session_busy(host, cookie.as_deref()) {
+            return Err(IN_USE.to_string());
+        }
 
         let base = http_base(host);
         let authority = base.split("://").nth(1).unwrap_or(&base).to_string();
@@ -759,6 +806,11 @@ fn signal_loop(mut ws: tungstenite::WebSocket<TcpStream>, tx: Sender<Cmd>, stop:
                     return;
                 }
                 let sig = match m.kind.as_str() {
+                    // Another viewer took the JetKVM (then it closes with 4001).
+                    "other-session-connected" => {
+                        let _ = tx.send(Cmd::SignalClosed(IN_USE.to_string()));
+                        return;
+                    }
                     "answer" => m.data.as_str().map(|s| Signal::Answer(s.to_string())),
                     "new-ice-candidate" => {
                         m.data.get("candidate").and_then(|c| c.as_str()).map(|c| Signal::Candidate(c.to_string()))
@@ -771,8 +823,10 @@ fn signal_loop(mut ws: tungstenite::WebSocket<TcpStream>, tx: Sender<Cmd>, stop:
                     }
                 }
             }
-            Ok(tungstenite::Message::Close(_)) => {
-                let _ = tx.send(Cmd::SignalClosed("signaling closed".into()));
+            Ok(tungstenite::Message::Close(frame)) => {
+                // 4001: another viewer took over (if its notice got lost).
+                let taken = frame.is_some_and(|f| u16::from(f.code) == 4001);
+                let _ = tx.send(Cmd::SignalClosed(if taken { IN_USE.to_string() } else { "signaling closed".into() }));
                 return;
             }
             Ok(_) => {}
@@ -996,7 +1050,7 @@ impl Worker {
                 self.request_keyframe();
             }
             Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
-                return Err("connection lost (another viewer took over?)".into());
+                return Err("connection to the JetKVM lost".into());
             }
             Event::ChannelData(d) if d.id == self.rpc_channel => {
                 if std::env::var_os("JETKVM_DEBUG").is_some() {

@@ -241,7 +241,9 @@ function streamCard(s) {
       <div class="row"><span class="addr">${esc(s.address)}</span></div>
     </div></div>`;
   }
-  const signal = st.error ? `<span class="bad"><span class="dot bad"></span>${esc(st.error)}</span>`
+  // A JetKVM someone else is using: the stream waits for it; offer to take it.
+  const signal = st.jetkvmInUse ? `<span class="warn"><span class="dot warn"></span>waiting: the JetKVM is in use by another viewer (its web page or an app)</span> <button data-takeback="${esc(c.name)}">Take back</button>`
+    : st.error ? `<span class="bad"><span class="dot bad"></span>${esc(st.error)}</span>`
     : st.signal ? `<span class="ok"><span class="dot ok"></span>${st.width}×${st.height} ${esc(st.pixel.toUpperCase())}, ${st.measuredFps.toFixed(0)} fps${st.fps ? ` (set to ${Math.round(st.fps * 100) / 100})` : ""}</span>`
     : `<span class="warn"><span class="dot warn"></span>no signal</span>`;
   const mister = !c.mister ? `<span class="warn">no MiSTer address</span>`
@@ -283,6 +285,12 @@ function renderStreams() {
   box.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => edit(b.dataset.edit));
   box.querySelectorAll("[data-on]").forEach(b => { if (b.tagName === "BUTTON") b.onclick = () => setEnabled(b.dataset.on, true); });
   box.querySelectorAll("[data-off]").forEach(b => b.onclick = () => setEnabled(b.dataset.off, false));
+  box.querySelectorAll("[data-takeback]").forEach(b => b.onclick = async () => {
+    try {
+      await api("/api/take-back", { name: b.dataset.takeback });
+      toast(`Taking the JetKVM back for ${b.dataset.takeback}: whoever had it is disconnected`);
+    } catch (e) { if (e.message !== "cancelled") toast(e.message); }
+  });
 }
 
 /// Turn a stream on or off (off: not run, its card free for other apps).
@@ -449,6 +457,19 @@ function editorPreview() {
   const shot = $("editorShot");
   const id = $("fVideo").value;
   const stream = state.streams.find(s => s.config.video === id && s.status);
+  // A JetKVM has one session: a preview of its own would take it from
+  // whoever has it (or from this stream). Only when asked.
+  if (isJetkvm(id) && !stream) {
+    shot.innerHTML = `<div class="msg">A JetKVM has one viewer at a time: a preview connects to it and disconnects whoever is using it.<br><button type="button" id="jetPreview">Show picture</button></div>`;
+    $("jetPreview").onclick = () => {
+      shot.innerHTML = `<img alt=""><div class="msg">opening…</div>`;
+      const img = shot.querySelector("img"), msg = shot.querySelector(".msg");
+      watchFirstFrame(img, msg);
+      img.onerror = () => { img.hidden = true; msg.hidden = false; msg.textContent = "Can't open the JetKVM (in use by another viewer?)"; };
+      img.src = `/preview/device?id=${encodeURIComponent(id)}`;
+    };
+    return;
+  }
   const src = stream ? `/preview/stream/${encodeURIComponent(stream.config.name)}` : `/preview/device?id=${encodeURIComponent(id)}`;
   shot.innerHTML = `<img alt=""><div class="msg">opening…</div>`;
   const img = shot.querySelector("img"), msg = shot.querySelector(".msg");
