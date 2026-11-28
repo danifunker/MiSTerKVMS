@@ -45,6 +45,8 @@
   @media (max-width: 760px) { form.editor { grid-template-columns: 1fr; } main, header { padding-left: 16px; padding-right: 16px; } }
   label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
   input, select { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; min-width: 0; }
+  /* hidden means hidden, even on elements given a display below. */
+  [hidden] { display: none !important; }
   .fields { display: flex; flex-direction: column; gap: 12px; }
   .inline { display: flex; gap: 8px; align-items: end; }
   .inline > label { flex: 1; }
@@ -457,10 +459,10 @@ function editorPreview() {
   const shot = $("editorShot");
   const id = $("fVideo").value;
   const stream = state.streams.find(s => s.config.video === id && s.status);
-  // A JetKVM has one session: a preview of its own would take it from
-  // whoever has it (or from this stream). Only when asked.
+  // A JetKVM has one session: don't open it just for a preview. On
+  // request only, and then only if it's free (the busy check).
   if (isJetkvm(id) && !stream) {
-    shot.innerHTML = `<div class="msg">A JetKVM has one viewer at a time: a preview connects to it and disconnects whoever is using it.<br><button type="button" id="jetPreview">Show picture</button></div>`;
+    shot.innerHTML = `<div class="msg">A JetKVM has one viewer at a time, so it isn't opened just for a preview. Show picture connects only if nobody else is using it.<br><button type="button" id="jetPreview">Show picture</button></div>`;
     $("jetPreview").onclick = () => {
       shot.innerHTML = `<img alt=""><div class="msg">opening…</div>`;
       const img = shot.querySelector("img"), msg = shot.querySelector(".msg");
