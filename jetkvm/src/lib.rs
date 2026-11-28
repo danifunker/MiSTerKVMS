@@ -419,10 +419,14 @@ impl Connection {
         let shared = Arc::new((Mutex::new(Shared { state: Some(State::Signaling), ..Default::default() }), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
 
-        // Signaling reader: answer, trickled candidates, pings.
-        if let Ok(s) = ws.get_ref().try_clone() {
-            let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
-        }
+        // Signaling reader: answer, trickled candidates, pings. The timeout
+        // goes on the socket itself, not a clone: on Windows a cloned socket
+        // is a separate handle that may not share it, and then the reader
+        // blocks for good, never sends its ping, and the JetKVM ends the
+        // session after 90 s.
+        ws.get_ref()
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .map_err(|e| format!("signaling: {e}"))?;
         let sig_tx = tx.clone();
         let sig_stop = stop.clone();
         thread::Builder::new()
