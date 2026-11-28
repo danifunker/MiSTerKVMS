@@ -833,10 +833,18 @@ impl Worker {
                     }
                 }
                 Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Input::Timeout(Instant::now()),
-                // A connected UDP socket reports an ICMP "port unreachable"
-                // (a packet before the JetKVM's media port was open) on the
-                // next receive: harmless, ICE retries.
-                Err(e) if e.kind() == ErrorKind::ConnectionRefused => Input::Timeout(Instant::now()),
+                // An ICMP "port unreachable" for something we sent shows up
+                // on the next receive: ConnectionRefused on macOS and Linux,
+                // ConnectionReset (WSAECONNRESET) on Windows, even on a
+                // socket that's fine. Harmless: ICE retries. (Ending the
+                // session on it made the Windows capture server drop the
+                // JetKVM for a few seconds every few minutes.)
+                Err(e) if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset) => {
+                    if std::env::var_os("JETKVM_DEBUG").is_some() {
+                        eprintln!("udp: {e} (ignored)");
+                    }
+                    Input::Timeout(Instant::now())
+                }
                 Err(e) => return Err(format!("udp: {e}")),
             };
             self.rtc.handle_input(input).map_err(|e| format!("webrtc: {e}"))?;
