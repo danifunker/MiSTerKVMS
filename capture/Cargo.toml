@@ -32,7 +32,8 @@ windows = { version = "0.62", features = [
 windows-core = "0.62"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
+# exception: AVFoundation reports some failures by throwing (avf.rs catches them).
+objc2 = { version = "0.6", features = ["exception"] }
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSString", "NSError", "NSValue", "NSObject"] }
 objc2-av-foundation = { version = "0.3", features = [
     "AVCaptureDevice",

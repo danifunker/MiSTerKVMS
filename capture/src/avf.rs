@@ -180,7 +180,20 @@ pub struct Reader {
 unsafe impl Send for Reader {}
 
 impl Reader {
-    pub fn open(id: &str, wanted: Option<VideoFormat>, _output: Output) -> Result<(Self, VideoFormat), CaptureError> {
+    /// AVFoundation reports some failures by throwing an Objective-C
+    /// exception (a frame rate the format doesn't take, a device that went
+    /// away mid-setup). One thrown through Rust aborts the whole app ("Rust
+    /// cannot catch foreign exceptions"): catch it here and say what it was.
+    pub fn open(id: &str, wanted: Option<VideoFormat>, output: Output) -> Result<(Self, VideoFormat), CaptureError> {
+        let id = id.to_string();
+        match objc2::exception::catch(std::panic::AssertUnwindSafe(|| Self::open_inner(&id, wanted, output))) {
+            Ok(result) => result,
+            Err(Some(e)) => Err(CaptureError::Other(format!("the capture card couldn't be opened: {e}"))),
+            Err(None) => Err(CaptureError::Other("the capture card couldn't be opened (macOS raised an error)".into())),
+        }
+    }
+
+    fn open_inner(id: &str, wanted: Option<VideoFormat>, _output: Output) -> Result<(Self, VideoFormat), CaptureError> {
         unsafe {
             ensure_access()?;
             let device = video_devices()
@@ -232,9 +245,34 @@ impl Reader {
             // The chosen format and rate (InputPriority: the session keeps it).
             if device.lockForConfiguration().is_ok() {
                 device.setActiveFormat(&native);
-                let frame_time = CMTime { value: 1000, timescale: (fps * 1000.0).round() as i32, flags: objc2_core_media::CMTimeFlags::Valid, epoch: 0 };
-                device.setActiveVideoMinFrameDuration(frame_time);
-                device.setActiveVideoMaxFrameDuration(frame_time);
+                // The rate as a duration the format's own ranges allow: a
+                // range's end exactly as it gives it (a card's "60" can be
+                // 60.0002, and 1/60 s is then outside it, which throws), a
+                // computed one only strictly inside a range.
+                let wanted_time = CMTime { value: 1000, timescale: (fps * 1000.0).round() as i32, flags: objc2_core_media::CMTimeFlags::Valid, epoch: 0 };
+                let mut chosen = None;
+                for r in native.videoSupportedFrameRateRanges().to_vec() {
+                    let (min, max) = (r.minFrameRate(), r.maxFrameRate());
+                    if (max - fps).abs() < 0.05 {
+                        chosen = Some(r.minFrameDuration());
+                        break;
+                    }
+                    if (min - fps).abs() < 0.05 {
+                        chosen = Some(r.maxFrameDuration());
+                        break;
+                    }
+                    if fps > min && fps < max {
+                        chosen = Some(wanted_time);
+                        break;
+                    }
+                }
+                match chosen {
+                    Some(frame_time) => {
+                        device.setActiveVideoMinFrameDuration(frame_time);
+                        device.setActiveVideoMaxFrameDuration(frame_time);
+                    }
+                    None => eprintln!("avf: {fps} fps isn't one the format takes; keeping its default"),
+                }
                 device.unlockForConfiguration();
             }
             session.commitConfiguration();
