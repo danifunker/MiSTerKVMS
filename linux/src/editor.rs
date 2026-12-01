@@ -1,13 +1,13 @@
-//! Add or edit a host: its capture server stream (or a JetKVM, directly),
-//! the MiSTer, mouse options.
+//! Add or edit a host: its capture server stream, a capture card on this
+//! computer (with its format) or a JetKVM directly; the MiSTer, mouse options.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
-use kvms_core::discover::FoundStream;
-use kvms_core::profiles::HostProfile;
+use kvms_core::discover::{AudioInput, CaptureCard, FoundStream};
+use kvms_core::profiles::{HostProfile, SourceKind};
 
 /// What a profile saves as its quality, and how the editor shows it.
 const QUALITIES: [(&str, &str); 4] = [
@@ -81,16 +81,217 @@ pub fn show(parent: &impl IsA<gtk::Widget>, profile: HostProfile, is_new: bool, 
     jetkvm.add(&jetkvm_address);
     jetkvm.add(&jetkvm_password);
     jetkvm.add(&via_mrext);
-    {
-        let (video, rows) = (video.clone(), [jetkvm_address.clone().upcast::<gtk::Widget>(), jetkvm_password.clone().upcast(), via_mrext.clone().upcast()]);
-        let show = move |on: bool| {
-            video.set_visible(!on);
-            for r in &rows {
-                r.set_visible(on);
+
+    // A capture card plugged into this computer, instead of a stream.
+    let card_now = (jetkvm_now.is_none() && profile.source_kind() == SourceKind::Local && !profile.local_video.is_empty())
+        .then(|| profile.local_video.clone());
+    let use_card = adw::SwitchRow::builder()
+        .title("Use a capture card on this computer")
+        .subtitle("No capture server: the card is plugged in here. Only one program can use it at a time.")
+        .active(card_now.is_some())
+        .build();
+    let card_names = gtk::StringList::new(&[]);
+    let card_row = adw::ComboRow::builder().title("Capture card").model(&card_names).build();
+    let find_cards = gtk::Button::builder().icon_name("view-refresh-symbolic").valign(gtk::Align::Center).build();
+    find_cards.set_tooltip_text(Some("Look for capture cards again"));
+    find_cards.add_css_class("flat");
+    card_row.add_suffix(&find_cards);
+    let format_names = gtk::StringList::new(&[]);
+    let format_row = adw::ComboRow::builder()
+        .title("Format")
+        .subtitle("The card's size and frame rate")
+        .model(&format_names)
+        .build();
+    let audio_names = gtk::StringList::new(&[]);
+    let audio_row = adw::ComboRow::builder().title("Audio").model(&audio_names).build();
+    let local = adw::PreferencesGroup::builder().title("Capture card").build();
+    local.add(&use_card);
+    local.add(&card_row);
+    local.add(&format_row);
+    local.add(&audio_row);
+    // What the rows list (cards, the chosen card's format specs with "" for
+    // automatic, audio input ids with "" for none), and what the host had.
+    let cards: Rc<RefCell<Vec<CaptureCard>>> = Rc::default();
+    let format_specs: Rc<RefCell<Vec<String>>> = Rc::default();
+    let audio_ids: Rc<RefCell<Vec<String>>> = Rc::default();
+    let filling = Rc::new(Cell::new(false));
+    let (saved_video, saved_format, saved_audio) = (card_now.clone().unwrap_or_default(), profile.local_format.clone(), profile.local_audio.clone());
+
+    // The chosen card's formats; the saved one stays chosen on its own card.
+    let fill_formats: Rc<dyn Fn()> = {
+        let (cards, card_row, format_row, format_names, format_specs, filling, saved_video, saved_format) =
+            (cards.clone(), card_row.clone(), format_row.clone(), format_names.clone(), format_specs.clone(), filling.clone(), saved_video.clone(), saved_format.clone());
+        Rc::new(move || {
+            let card = cards.borrow().get(card_row.selected() as usize).cloned();
+            let mut specs = vec![String::new()];
+            let mut labels = vec!["Automatic (the card's best)".to_string()];
+            if let Some(c) = &card {
+                for f in &c.formats {
+                    specs.push(f.spec.clone());
+                    labels.push(f.label.clone());
+                }
             }
-        };
-        show(use_jetkvm.is_active());
-        use_jetkvm.connect_active_notify(move |s| show(s.is_active()));
+            let want = if card.as_ref().is_some_and(|c| c.id == saved_video) { saved_format.clone() } else { String::new() };
+            if !specs.contains(&want) {
+                specs.push(want.clone());
+                labels.push(want.clone());
+            }
+            filling.set(true);
+            format_names.splice(0, format_names.n_items(), &labels.iter().map(String::as_str).collect::<Vec<_>>());
+            format_row.set_selected(specs.iter().position(|s| *s == want).unwrap_or(0) as u32);
+            filling.set(false);
+            format_row.set_visible(card.is_some_and(|c| !c.formats.is_empty()));
+            *format_specs.borrow_mut() = specs;
+        })
+    };
+    let select_audio: Rc<dyn Fn(&str)> = {
+        let (audio_row, audio_ids) = (audio_row.clone(), audio_ids.clone());
+        Rc::new(move |id: &str| {
+            if let Some(i) = audio_ids.borrow().iter().position(|a| a == id) {
+                audio_row.set_selected(i as u32);
+            }
+        })
+    };
+    {
+        let (cards, fill_formats, select_audio, filling) = (cards.clone(), fill_formats.clone(), select_audio.clone(), filling.clone());
+        card_row.connect_selected_notify(move |row| {
+            if filling.get() {
+                return;
+            }
+            if let Some(c) = cards.borrow().get(row.selected() as usize).filter(|c| !c.audio.is_empty()) {
+                select_audio(&c.audio);
+            }
+            fill_formats();
+        });
+    }
+    // Finding cards (and their audio) takes a moment: on a thread.
+    let search_cards = {
+        let (cards, card_row, card_names, audio_row, audio_names, audio_ids, find_cards, filling, fill_formats, select_audio) = (
+            cards.clone(),
+            card_row.clone(),
+            card_names.clone(),
+            audio_row.clone(),
+            audio_names.clone(),
+            audio_ids.clone(),
+            find_cards.clone(),
+            filling.clone(),
+            fill_formats.clone(),
+            select_audio.clone(),
+        );
+        move || {
+            find_cards.set_sensitive(false);
+            card_row.set_subtitle("Looking for capture cards…");
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                // JetKVMs have their own section.
+                let found: Vec<CaptureCard> = kvms_core::discover::capture_cards().into_iter().filter(|c| !c.id.starts_with("jetkvm://")).collect();
+                let _ = tx.send((found, kvms_core::discover::audio_inputs()));
+            });
+            let (cards, card_row, card_names, audio_row, audio_names, audio_ids, find_cards, filling, fill_formats, select_audio, saved_video, saved_audio) = (
+                cards.clone(),
+                card_row.clone(),
+                card_names.clone(),
+                audio_row.clone(),
+                audio_names.clone(),
+                audio_ids.clone(),
+                find_cards.clone(),
+                filling.clone(),
+                fill_formats.clone(),
+                select_audio.clone(),
+                saved_video.clone(),
+                saved_audio.clone(),
+            );
+            glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+                let Ok((mut found, inputs)) = rx.try_recv() else { return glib::ControlFlow::Continue };
+                find_cards.set_sensitive(true);
+                let count = found.len();
+                card_row.set_subtitle(if count == 0 { "No capture cards found." } else { "" });
+                // The host's card, even when it isn't plugged in.
+                if !saved_video.is_empty() && !found.iter().any(|c| c.id == saved_video) {
+                    found.push(CaptureCard { id: saved_video.clone(), name: format!("{saved_video} (not connected)"), audio: String::new(), formats: Vec::new() });
+                }
+                let mut ids = vec![String::new()];
+                let mut labels = vec!["No audio".to_string()];
+                for a in &inputs {
+                    let AudioInput { id, name } = a;
+                    ids.push(id.clone());
+                    labels.push(name.clone());
+                }
+                if !saved_audio.is_empty() && !ids.contains(&saved_audio) {
+                    ids.push(saved_audio.clone());
+                    labels.push(saved_audio.clone());
+                }
+                let at = found.iter().position(|c| c.id == saved_video).or((found.len() == 1).then_some(0));
+                filling.set(true);
+                card_names.splice(0, card_names.n_items(), &found.iter().map(|c| c.name.as_str()).collect::<Vec<_>>());
+                audio_names.splice(0, audio_names.n_items(), &labels.iter().map(String::as_str).collect::<Vec<_>>());
+                *audio_ids.borrow_mut() = ids;
+                card_row.set_selected(at.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32));
+                audio_row.set_selected(0);
+                *cards.borrow_mut() = found;
+                filling.set(false);
+                let wanted_audio = if saved_video.is_empty() {
+                    at.and_then(|i| cards.borrow().get(i).map(|c| c.audio.clone())).unwrap_or_default()
+                } else {
+                    saved_audio.clone()
+                };
+                select_audio(&wanted_audio);
+                fill_formats();
+                glib::ControlFlow::Break
+            });
+        }
+    };
+    {
+        let search_cards = search_cards.clone();
+        find_cards.connect_clicked(move |_| search_cards());
+    }
+
+    // One source at a time: a stream, a JetKVM, or a card here.
+    let show: Rc<dyn Fn()> = {
+        let (video, use_jetkvm, use_card) = (video.clone(), use_jetkvm.clone(), use_card.clone());
+        let jet_rows = [jetkvm_address.clone().upcast::<gtk::Widget>(), jetkvm_password.clone().upcast(), via_mrext.clone().upcast()];
+        let card_rows = [card_row.clone().upcast::<gtk::Widget>(), audio_row.clone().upcast()];
+        let (format_row, fill_formats) = (format_row.clone(), fill_formats.clone());
+        Rc::new(move || {
+            let (jet, card) = (use_jetkvm.is_active(), use_card.is_active());
+            video.set_visible(!jet && !card);
+            for r in &jet_rows {
+                r.set_visible(jet);
+            }
+            for r in &card_rows {
+                r.set_visible(card);
+            }
+            if card {
+                fill_formats();
+            } else {
+                format_row.set_visible(false);
+            }
+        })
+    };
+    show();
+    {
+        let (show, use_card) = (show.clone(), use_card.clone());
+        use_jetkvm.connect_active_notify(move |s| {
+            if s.is_active() {
+                use_card.set_active(false);
+            }
+            show();
+        });
+    }
+    {
+        let (show, use_jetkvm, searched, search_cards) = (show.clone(), use_jetkvm.clone(), Cell::new(false), search_cards.clone());
+        use_card.connect_active_notify(move |s| {
+            if s.is_active() {
+                use_jetkvm.set_active(false);
+                if !searched.replace(true) {
+                    search_cards();
+                }
+            }
+            show();
+        });
+    }
+    if card_now.is_some() {
+        search_cards();
     }
 
     let mister_host = adw::EntryRow::builder().title("MiSTer IP or hostname").text(profile.mister_host.as_str()).build();
@@ -128,6 +329,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, profile: HostProfile, is_new: bool, 
     page.add(&general);
     page.add(&video);
     page.add(&jetkvm);
+    page.add(&local);
     page.add(&mister);
     page.add(&mouse);
 
@@ -288,6 +490,14 @@ pub fn show(parent: &impl IsA<gtk::Widget>, profile: HostProfile, is_new: bool, 
                 }
                 if p.name.is_empty() {
                     p.name = "MiSTer (JetKVM)".into();
+                }
+            } else if let Some(card) = use_card.is_active().then(|| cards.borrow().get(card_row.selected() as usize).cloned()).flatten() {
+                p.source = "local".into();
+                p.local_format = format_specs.borrow().get(format_row.selected() as usize).cloned().unwrap_or_default();
+                p.local_video = card.id;
+                p.local_audio = audio_ids.borrow().get(audio_row.selected() as usize).cloned().unwrap_or_default();
+                if p.name.is_empty() {
+                    p.name = card.name;
                 }
             } else {
                 p.source = "capture".into();

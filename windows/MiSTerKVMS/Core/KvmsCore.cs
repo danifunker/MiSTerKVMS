@@ -109,6 +109,9 @@ public sealed class HostProfile
     public string Stream { get; set; } = "";
     public string LocalVideo { get; set; } = "";
     public string LocalAudio { get; set; } = "";
+    /// <summary>The capture card's size, rate and pixel format
+    /// ("1920x1080@60.00 mjpeg", a CardFormat's Spec); empty: the card's best.</summary>
+    public string LocalFormat { get; set; } = "";
     /// <summary>"auto", "best", "balanced" or "low".</summary>
     public string Quality { get; set; } = "auto";
     public string MisterHost { get; set; } = "";
@@ -188,8 +191,21 @@ public sealed class CaptureCard
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Audio { get; set; } = "";
+    /// <summary>Each size and frame rate the card offers (none for a JetKVM).</summary>
+    public List<CardFormat> Formats { get; set; } = [];
 
     public override string ToString() => Name;
+}
+
+public sealed class CardFormat
+{
+    public string Spec { get; set; } = "";
+    public string Label { get; set; } = "";
+    public uint Width { get; set; }
+    public uint Height { get; set; }
+    public double Fps { get; set; }
+
+    public override string ToString() => Label;
 }
 
 public sealed class AudioInput

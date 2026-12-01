@@ -35,6 +35,7 @@ public sealed class HostEditorDialog : ContentDialog
 
     // Capture card on this PC
     private readonly ComboBox _card = new() { Header = "Capture card", PlaceholderText = "Choose a card", HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ComboBox _format = new() { Header = "Format", HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed };
     private readonly ComboBox _audio = new() { Header = "Audio", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Button _findCards = new() { Content = "Refresh", VerticalAlignment = VerticalAlignment.Bottom };
     private readonly TextBlock _cardResult = Caption();
@@ -110,6 +111,7 @@ public sealed class HostEditorDialog : ContentDialog
         _card.SelectionChanged += (_, _) =>
         {
             if (_card.SelectedItem is CaptureCard c && c.Audio.Length > 0) SelectAudio(c.Audio);
+            ShowFormats();
             ShowJetKvm();
         };
         _input.SelectionChanged += (_, _) => ShowJetKvm();
@@ -123,6 +125,7 @@ public sealed class HostEditorDialog : ContentDialog
         _streamPanel.Children.Add(Caption("Streams come from MiSTerKVMS Capture running on the PC with the capture card. Several people can watch; one at a time controls the MiSTer."));
 
         _localPanel.Children.Add(SearchRow(_card, null, _findCards));
+        _localPanel.Children.Add(_format);
         _localPanel.Children.Add(_audio);
         _localPanel.Children.Add(_cardResult);
         _localPanel.Children.Add(SearchRow(_jetkvmAddress, null, _addJetkvm));
@@ -322,6 +325,20 @@ public sealed class HostEditorDialog : ContentDialog
         ShowJetKvm();
     }
 
+    /// <summary>The chosen card's sizes and frame rates, plus "Automatic";
+    /// the saved one stays chosen while it's the same card.</summary>
+    private void ShowFormats()
+    {
+        var card = _card.SelectedItem as CaptureCard;
+        var list = new List<CardFormat> { new() { Spec = "", Label = "Automatic (the card's best)" } };
+        if (card != null) list.AddRange(card.Formats);
+        string want = card != null && card.Id == Profile.LocalVideo ? Profile.LocalFormat : "";
+        if (want.Length > 0 && !list.Any(f => f.Spec == want)) list.Add(new CardFormat { Spec = want, Label = want });
+        _format.ItemsSource = list;
+        _format.SelectedItem = list.First(f => f.Spec == want);
+        _format.Visibility = card != null && card.Formats.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void SelectAudio(string id)
     {
         if (_audio.ItemsSource is List<AudioInput> list)
@@ -334,7 +351,11 @@ public sealed class HostEditorDialog : ContentDialog
         Profile.Source = Kind;
         Profile.Stream = _stream.SelectedItem is FoundStream f ? f.Address : _stream.Text.Trim();
         Profile.Quality = Qualities[Math.Max(0, _quality.SelectedIndex)].Value;
-        if (_card.SelectedItem is CaptureCard card) Profile.LocalVideo = card.Id;
+        if (_card.SelectedItem is CaptureCard card)
+        {
+            Profile.LocalVideo = card.Id;
+            Profile.LocalFormat = card.Formats.Count > 0 ? (_format.SelectedItem as CardFormat)?.Spec ?? "" : "";
+        }
         Profile.LocalAudio = (_audio.SelectedItem as AudioInput)?.Id ?? "";
         Profile.MisterHost = _misterHost.Text.Trim();
         Profile.MisterPort = double.IsNaN(_misterPort.Value) ? (ushort)8182 : (ushort)_misterPort.Value;
