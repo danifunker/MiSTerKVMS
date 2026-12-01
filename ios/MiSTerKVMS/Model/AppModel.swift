@@ -478,6 +478,8 @@ final class AppModel: ObservableObject {
     }
     /// Pan by a fraction of the picture.
     func pan(dx: Double, dy: Double) { core.panBy(dx: dx, dy: dy) }
+    /// Scroll a picture bigger than the view by view pixels, following the fingers.
+    func scroll(dx: Double, dy: Double) { core.scrollBy(dx: dx, dy: dy) }
 
     // MARK: - Function bar modifiers
 

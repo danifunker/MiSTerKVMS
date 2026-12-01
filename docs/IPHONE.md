@@ -257,7 +257,7 @@ Full screen, status bar and home indicator hidden. From top:
 | Two-finger tap | Right click |
 | Double tap | Double click |
 | Tap, then press and drag | Click, then hold the left button while dragging (a single tap waits a moment to see whether a drag follows) |
-| Pinch | Zoom the video (pan with two fingers when zoomed) |
+| Pinch | Zoom the video (two fingers scroll it when it's bigger than the screen) |
 | Three-finger swipe left/right | Next / previous MiSTer |
 | Three-finger tap | Show/hide the controls menu |
 

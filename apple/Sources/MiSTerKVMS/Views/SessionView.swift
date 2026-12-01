@@ -558,14 +558,14 @@ struct CaptureSurface: NSViewRepresentable {
             controller?.zoom(by: 1 + event.magnification)
         }
 
+        // Scrolls a picture bigger than the window (1:1, or zoomed in);
+        // while capturing, the picture follows the MiSTer's cursor instead.
         override func scrollWheel(with event: NSEvent) {
-            guard let controller, controller.display.zoom > 1 else { return }
-            let w = max(bounds.width, 1) * controller.display.zoom
-            let h = max(bounds.height, 1) * controller.display.zoom
-            controller.updateDisplay {
-                $0.panX += event.scrollingDeltaX / w
-                $0.panY += event.scrollingDeltaY / h
-            }
+            guard let controller else { return }
+            // A mouse wheel moves in lines; a trackpad in points.
+            let step: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
+            let pixels = (window?.backingScaleFactor ?? 2) * step
+            controller.scroll(dx: event.scrollingDeltaX * pixels, dy: event.scrollingDeltaY * pixels)
         }
     }
 }

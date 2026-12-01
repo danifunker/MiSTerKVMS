@@ -293,6 +293,30 @@ struct Shared {
     sink: Mutex<Option<(Arc<dyn MediaSink>, Option<Crop>)>>,
     /// The picture drawn last, for screenshots.
     last: Mutex<Option<Frame>>,
+    pan: Mutex<Pan>,
+}
+
+/// Scrolling a picture bigger than the view (1:1, or zoomed in). The
+/// render loop owns it: it knows how far the picture overflows, and moves
+/// it to keep the cursor in view while the mouse is captured.
+#[derive(Default)]
+struct Pan {
+    /// The picture's offset, as a fraction of its size (0: centred).
+    at: (f64, f64),
+    /// How far `at` can go each way (0: that side fits).
+    limit: (f64, f64),
+    /// The picture's size in view pixels, as last drawn.
+    picture: (f64, f64),
+    /// The cursor position followed last: only a cursor that moves pulls
+    /// the picture (a scroll by hand stays put until then).
+    followed: Option<(f64, f64)>,
+}
+
+impl Pan {
+    fn clamp(&mut self) {
+        self.at.0 = self.at.0.clamp(-self.limit.0, self.limit.0);
+        self.at.1 = self.at.1.clamp(-self.limit.1, self.limit.1);
+    }
 }
 
 /// Mouse movement from the input session → predictive cursor (+ redraw).
@@ -343,6 +367,7 @@ impl VideoSession {
             cursor: Mutex::new(CursorTracker::default()),
             sink: Mutex::new(None),
             last: Mutex::new(None),
+            pan: Mutex::new(Pan::default()),
         });
 
         match AudioOut::start() {
@@ -428,6 +453,39 @@ impl VideoSession {
             self.shared.counters.lock().unwrap().crop = None;
         }
         self.redraw();
+    }
+
+    /// Scroll a picture bigger than the view by a fraction of its size
+    /// (positive: towards its right and bottom).
+    pub fn pan_by(&self, dx: f64, dy: f64) {
+        {
+            let mut pan = self.shared.pan.lock().unwrap();
+            pan.at.0 += dx;
+            pan.at.1 += dy;
+            pan.clamp();
+        }
+        self.redraw();
+    }
+
+    /// Scroll by view pixels, the picture following the fingers (a
+    /// trackpad's scroll deltas, in pixels).
+    pub fn scroll_by(&self, dx: f64, dy: f64) {
+        {
+            let mut pan = self.shared.pan.lock().unwrap();
+            let (w, h) = pan.picture;
+            if w > 0.0 && h > 0.0 {
+                pan.at.0 -= dx / w;
+                pan.at.1 -= dy / h;
+                pan.clamp();
+            }
+        }
+        self.redraw();
+    }
+
+    /// Whether the picture is bigger than the view (so it can scroll).
+    pub fn can_scroll(&self) -> bool {
+        let pan = self.shared.pan.lock().unwrap();
+        pan.limit.0 > 0.0 || pan.limit.1 > 0.0
     }
 
     pub fn set_muted(&self, muted: bool) {
@@ -750,6 +808,49 @@ fn deinterleave(samples: &[i16], channels: usize) -> Vec<Vec<f32>> {
         .collect()
 }
 
+/// Keep the scroll within what overflows the view and, while the mouse is
+/// captured, bring the cursor into view when it nears an edge; `display`
+/// gets the offset to draw with.
+fn follow(shared: &Shared, crop: Crop, vw: u32, vh: u32, points_scale: f32, display: &mut DisplaySettings) {
+    let (vw, vh) = (vw as f64, vh as f64);
+    let at = shared.cursor.lock().unwrap().follow_position();
+    let mut pan = shared.pan.lock().unwrap();
+    display.pan_x = pan.at.0;
+    display.pan_y = pan.at.1;
+    let r = render::place(crop, vw as u32, vh as u32, display, points_scale);
+    let (w, h) = ((r.x1 - r.x0) as f64, (r.y1 - r.y0) as f64);
+    let over = |picture: f64, view: f64| if picture > view + 0.5 { (picture - view) / (2.0 * picture) } else { 0.0 };
+    pan.picture = (w, h);
+    pan.limit = (over(w, vw), over(h, vh));
+    let moved = at.is_some() && at != pan.followed;
+    pan.followed = at;
+    if let Some((sx, sy)) = at.filter(|_| moved) {
+        let scale = r.scale as f64;
+        let x = r.x0 as f64 + (sx - crop.x as f64) * scale;
+        let y = r.y0 as f64 + (sy - crop.y as f64) * scale;
+        // Start scrolling a little before the edge.
+        let (mx, my) = (vw * 0.08, vh * 0.08);
+        let nudge = |p: f64, view: f64, margin: f64| {
+            if p < margin {
+                p - margin
+            } else if p > view - margin {
+                p - (view - margin)
+            } else {
+                0.0
+            }
+        };
+        if pan.limit.0 > 0.0 {
+            pan.at.0 += nudge(x, vw, mx) / w;
+        }
+        if pan.limit.1 > 0.0 {
+            pan.at.1 += nudge(y, vh, my) / h;
+        }
+    }
+    pan.clamp();
+    display.pan_x = pan.at.0;
+    display.pan_y = pan.at.1;
+}
+
 fn render_loop(mut renderer: render::Renderer, shared: Arc<Shared>) {
     let mut texture: Option<(u32, u32)> = None;
     let mut last_size = (0, 0);
@@ -796,8 +897,9 @@ fn render_loop(mut renderer: render::Renderer, shared: Arc<Shared>) {
             Some(c) if c.x + c.w <= tw && c.y + c.h <= th => c,
             _ => Crop::full(tw, th),
         };
-        let display = shared.display.lock().unwrap().clone();
+        let mut display = shared.display.lock().unwrap().clone();
         let now = Instant::now();
+        follow(&shared, crop, vw, vh, points_scale, &mut display);
         let (pointer, pointer_size, state) = {
             let c = shared.cursor.lock().unwrap();
             (c.draw_position(now), c.size(), c.pointer_state(now))

@@ -662,12 +662,12 @@ impl Renderer {
 }
 
 /// A rectangle in viewport pixels, plus the source→viewport scale.
-struct Rect {
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    scale: f32,
+pub(crate) struct Rect {
+    pub(crate) x0: f32,
+    pub(crate) y0: f32,
+    pub(crate) x1: f32,
+    pub(crate) y1: f32,
+    pub(crate) scale: f32,
 }
 
 impl Rect {
@@ -677,8 +677,10 @@ impl Rect {
     }
 }
 
-/// Where the cropped picture goes in the viewport.
-fn place(crop: Crop, view_w: u32, view_h: u32, d: &DisplaySettings, points_scale: f32) -> Rect {
+/// Where the cropped picture goes in the viewport. `d.pan_x`/`pan_y` move
+/// it by a fraction of its size; the render loop keeps them within what
+/// overflows the view (video::Pan).
+pub(crate) fn place(crop: Crop, view_w: u32, view_h: u32, d: &DisplaySettings, points_scale: f32) -> Rect {
     let (cw, ch) = (crop.w.max(1) as f32, crop.h.max(1) as f32);
     let (vw, vh) = (view_w as f32, view_h as f32);
     let fit = (vw / cw).min(vh / ch);

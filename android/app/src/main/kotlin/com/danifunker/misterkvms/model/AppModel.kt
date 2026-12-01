@@ -434,6 +434,8 @@ class AppModel(private val app: Application) {
 
     /** Pan by a fraction of the picture. */
     fun pan(dx: Double, dy: Double) = core.panBy(dx, dy)
+    /** Scroll a picture bigger than the view by view pixels, following the fingers. */
+    fun scroll(dx: Double, dy: Double) = core.scrollBy(dx, dy)
 
     // MARK: Function bar modifiers
 

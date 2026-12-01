@@ -192,7 +192,7 @@ class TouchpadView(context: Context, private val model: AppModel) : SurfaceView(
             if (lastSpread > 0 && spread > 0) model.zoom((spread / lastSpread).toDouble())
             if (width > 0 && height > 0) {
                 // Content follows the fingers: dragging right shows what's to the left.
-                model.pan((-(mx - lastMidX) / width).toDouble(), (-(my - lastMidY) / height).toDouble())
+                model.scroll((mx - lastMidX).toDouble(), (my - lastMidY).toDouble())
             }
             lastSpread = spread
             lastMidX = mx; lastMidY = my

@@ -1027,12 +1027,25 @@ impl Controller {
         self.set_display(d);
     }
 
-    /// Pan by a fraction of the picture (when zoomed in).
+    /// Scroll a picture bigger than the view (1:1, or zoomed in) by a
+    /// fraction of its size; positive: towards its right and bottom.
     pub fn pan_by(&self, dx: f64, dy: f64) {
-        let mut d = self.display();
-        d.pan_x += dx;
-        d.pan_y += dy;
-        self.set_display(d);
+        if let Some(v) = self.inner.state.lock().unwrap().video.clone() {
+            v.pan_by(dx, dy);
+        }
+    }
+
+    /// Scroll by view pixels, the picture following the fingers (a
+    /// trackpad's scroll deltas).
+    pub fn scroll_by(&self, dx: f64, dy: f64) {
+        if let Some(v) = self.inner.state.lock().unwrap().video.clone() {
+            v.scroll_by(dx, dy);
+        }
+    }
+
+    /// Whether the picture is bigger than the view, so it can scroll.
+    pub fn can_scroll(&self) -> bool {
+        self.inner.state.lock().unwrap().video.clone().is_some_and(|v| v.can_scroll())
     }
 
     pub fn set_muted(&self, muted: bool) {

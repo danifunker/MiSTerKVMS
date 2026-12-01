@@ -168,9 +168,10 @@ final class TouchpadView: UIView, UIGestureRecognizerDelegate, UIPointerInteract
         if g.state == .began { lastPan = .zero }
         let d = CGPoint(x: t.x - lastPan.x, y: t.y - lastPan.y)
         lastPan = t
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        // Content follows the fingers: dragging right shows what's to the left.
-        model?.pan(dx: Double(-d.x / bounds.width), dy: Double(-d.y / bounds.height))
+        // Content follows the fingers (in the picture's pixels): dragging
+        // right shows what's to the left.
+        let scale = window?.screen.scale ?? contentScaleFactor
+        model?.scroll(dx: Double(d.x * scale), dy: Double(d.y * scale))
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {

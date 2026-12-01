@@ -485,7 +485,9 @@ impl Ui {
         });
         self.video.add_controller(motion);
 
-        // Not capturing: Ctrl+wheel zooms, the wheel pans when zoomed in.
+        // Not capturing: Ctrl+wheel zooms; the wheel scrolls a picture bigger
+        // than the window (1:1, or zoomed in). Capturing, the picture follows
+        // the MiSTer's cursor.
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
         scroll.connect_scroll(|controller, dx, dy| {
             let Some(ui) = ui() else { return glib::Propagation::Proceed };
@@ -493,11 +495,12 @@ impl Ui {
                 return glib::Propagation::Stop;
             }
             let ctrl = controller.current_event_state().contains(gdk::ModifierType::CONTROL_MASK);
-            let zoom = ui.state.borrow().display.zoom;
+            let zoom = ui.state.borrow().display.zoom.max(1.0);
             if ctrl {
                 ui.core.zoom_by(1.25f64.powf(-dy));
-            } else if zoom > 1.0 {
-                ui.core.pan_by(-0.05 * dx / zoom, -0.05 * dy / zoom);
+            } else {
+                // Down and right show more of the bottom and right.
+                ui.core.pan_by(0.05 * dx / zoom, 0.05 * dy / zoom);
             }
             glib::Propagation::Stop
         });

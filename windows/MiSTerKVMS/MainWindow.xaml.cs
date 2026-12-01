@@ -484,7 +484,8 @@ public sealed partial class MainWindow : Window
         if (e.GetCurrentPoint(VideoArea).Properties.IsLeftButtonPressed) StartCapture();
     }
 
-    /// <summary>Not capturing: Ctrl+wheel zooms, the wheel pans when zoomed in.</summary>
+    /// <summary>Not capturing: Ctrl+wheel zooms; the wheel scrolls a picture bigger
+    /// than the window (1:1, or zoomed in). Capturing, it follows the MiSTer's cursor.</summary>
     private void Video_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
         var props = e.GetCurrentPoint(VideoArea).Properties;
@@ -493,11 +494,17 @@ public sealed partial class MainWindow : Window
         {
             _core.Call("zoomBy", new { factor = Math.Pow(1.25, notches) });
         }
-        else if (_state.Display.Zoom > 1)
+        else
         {
-            double step = 0.05 * notches / _state.Display.Zoom;
-            bool horizontal = props.IsHorizontalMouseWheel || e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift);
-            _core.Call("panBy", horizontal ? new { dx = -step, dy = 0.0 } : new { dx = 0.0, dy = step });
+            // Wheel down shows more of the bottom; Shift+wheel down and a
+            // tilt right, more of the right.
+            double step = 0.05 * notches / Math.Max(1, _state.Display.Zoom);
+            if (props.IsHorizontalMouseWheel)
+                _core.Call("panBy", new { dx = step, dy = 0.0 });
+            else if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift))
+                _core.Call("panBy", new { dx = -step, dy = 0.0 });
+            else
+                _core.Call("panBy", new { dx = 0.0, dy = -step });
         }
         e.Handled = true;
     }

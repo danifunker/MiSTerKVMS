@@ -290,6 +290,8 @@ final class SessionController: ObservableObject {
 
     func zoom(by factor: Double) { core.zoomBy(factor: factor) }
     func resetZoom() { core.resetZoom() }
+    /// Scroll a picture bigger than the window, by view pixels.
+    func scroll(dx: Double, dy: Double) { core.scrollBy(dx: dx, dy: dy) }
 
     /// Show the overlay for a few seconds (unless pinned, when it's always on).
     func flashStats() { core.flashStats() }

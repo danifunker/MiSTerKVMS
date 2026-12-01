@@ -413,6 +413,12 @@ impl CursorTracker {
         self.guest
     }
 
+    /// While the mouse is captured: where the cursor is (ours, else the
+    /// guest's), for a picture bigger than the view to follow.
+    pub fn follow_position(&self) -> Option<(f64, f64)> {
+        if self.captured { self.local.or(self.guest) } else { None }
+    }
+
     pub fn set_model(&mut self, lag_ms: f64, gain: f64) {
         if (10.0..1000.0).contains(&lag_ms) && (0.2..10.0).contains(&gain) {
             self.lag = Duration::from_secs_f64(lag_ms / 1000.0);
