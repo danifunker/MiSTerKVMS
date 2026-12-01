@@ -39,6 +39,9 @@ pub struct HostProfile {
     /// Capture card on this computer: video and audio device ids.
     pub local_video: String,
     pub local_audio: String,
+    /// The card's format, as `VideoFormat` writes it ("1920x1080@60.00
+    /// mjpeg"); empty: the best it offers (as before this existed).
+    pub local_format: String,
     /// "auto", "best", "balanced" (1080p) or "low" (720p). Capture server
     /// streams only.
     pub quality: String,
@@ -97,6 +100,7 @@ impl Default for HostProfile {
             stream: String::new(),
             local_video: String::new(),
             local_audio: String::new(),
+            local_format: String::new(),
             quality: "auto".into(),
             mister_host: String::new(),
             mister_port: crate::default_mrext_port(),

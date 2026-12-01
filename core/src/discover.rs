@@ -129,6 +129,57 @@ pub struct CaptureCard {
     pub name: String,
     /// The card's own audio input, if one matches by name.
     pub audio: String,
+    /// What the card can send, largest and fastest first (empty for a
+    /// JetKVM, which sends what it sends). A host keeps its pick's `spec`
+    /// in `local_format`.
+    pub formats: Vec<CardFormat>,
+}
+
+/// One size and rate a card offers, in the pixel format best for it.
+#[derive(Debug, Clone, PartialEq, Serialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct CardFormat {
+    /// What `HostProfile::local_format` stores, e.g. "1920x1080@60.00 mjpeg".
+    pub spec: String,
+    /// For a picker, e.g. "1920 × 1080 at 60 fps (MJPEG)".
+    pub label: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+}
+
+/// A card's formats for a picker: one per size and rate, in its best pixel
+/// format (MJPEG first: raw formats run slower over USB), largest and
+/// fastest first.
+fn card_formats(formats: &[kvms_capture::VideoFormat]) -> Vec<CardFormat> {
+    use kvms_capture::PixelFormat;
+    let rank = |p: PixelFormat| match p {
+        PixelFormat::Mjpeg => 0,
+        PixelFormat::Nv12 => 1,
+        PixelFormat::Yuy2 => 2,
+        PixelFormat::Bgra => 3,
+    };
+    let mut best: Vec<kvms_capture::VideoFormat> = Vec::new();
+    for f in formats {
+        match best.iter_mut().find(|b| b.width == f.width && b.height == f.height && (b.fps - f.fps).abs() < 0.01) {
+            Some(b) if rank(f.pixel) < rank(b.pixel) => *b = *f,
+            Some(_) => {}
+            None => best.push(*f),
+        }
+    }
+    best.sort_by(|a, b| (b.width * b.height).cmp(&(a.width * a.height)).then(b.fps.total_cmp(&a.fps)));
+    best.into_iter()
+        .map(|f| {
+            let rate = if (f.fps - f.fps.round()).abs() < 0.01 { format!("{}", f.fps.round() as u32) } else { format!("{:.2}", f.fps) };
+            let pixel = match f.pixel {
+                PixelFormat::Mjpeg => "MJPEG",
+                PixelFormat::Nv12 => "NV12",
+                PixelFormat::Yuy2 => "YUY2",
+                PixelFormat::Bgra => "RGB",
+            };
+            CardFormat { spec: f.to_string(), label: format!("{} × {} at {rate} fps ({pixel})", f.width, f.height), width: f.width, height: f.height, fps: f.fps }
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, uniffi::Record)]
@@ -152,10 +203,10 @@ pub fn capture_cards() -> Vec<CaptureCard> {
             let audio = kvms_capture::matching_audio(&d.name, &names)
                 .and_then(|name| inputs.iter().find(|a| a.name == name).map(|a| a.id.clone()))
                 .unwrap_or_default();
-            CaptureCard { audio, id: d.id, name: d.name }
+            CaptureCard { audio, formats: card_formats(&d.formats), id: d.id, name: d.name }
         })
         .collect();
-    cards.extend(find_jetkvms().into_iter().map(|j| CaptureCard { id: j.id, name: j.name, audio: String::new() }));
+    cards.extend(find_jetkvms().into_iter().map(|j| CaptureCard { id: j.id, name: j.name, audio: String::new(), formats: Vec::new() }));
     cards
 }
 
@@ -214,6 +265,22 @@ pub fn audio_inputs() -> Vec<AudioInput> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn card_formats_one_per_size_and_rate_best_pixel_first() {
+        use kvms_capture::{PixelFormat, VideoFormat};
+        let f = |pixel, width, height, fps| VideoFormat { pixel, width, height, fps };
+        let list = card_formats(&[
+            f(PixelFormat::Yuy2, 1920, 1080, 60.0),
+            f(PixelFormat::Mjpeg, 1920, 1080, 60.0),
+            f(PixelFormat::Mjpeg, 1280, 720, 60.0),
+            f(PixelFormat::Nv12, 1920, 1080, 30.0),
+        ]);
+        let specs: Vec<&str> = list.iter().map(|c| c.spec.as_str()).collect();
+        assert_eq!(specs, ["1920x1080@60.00 mjpeg", "1920x1080@30.00 nv12", "1280x720@60.00 mjpeg"]);
+        assert_eq!(list[0].label, "1920 × 1080 at 60 fps (MJPEG)");
+        assert_eq!(VideoFormat::parse(&list[1].spec), Some(f(PixelFormat::Nv12, 1920, 1080, 30.0)));
+    }
 
     #[test]
     fn picks_a_reachable_address() {

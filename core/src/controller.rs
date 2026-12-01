@@ -1451,7 +1451,11 @@ impl Inner {
                 None => return,
             },
             SourceKind::Local if !profile.local_video.is_empty() => {
-                VideoSource::Local { video: profile.local_video.clone(), audio: profile.local_audio.clone() }
+                VideoSource::Local {
+                    video: profile.local_video.clone(),
+                    audio: profile.local_audio.clone(),
+                    format: kvms_capture::VideoFormat::parse(&profile.local_format),
+                }
             }
             SourceKind::Demo => VideoSource::Demo,
             _ => return,

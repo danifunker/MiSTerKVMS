@@ -31,9 +31,9 @@ use crate::session::{CursorSink, MisterSession};
 pub enum VideoSource {
     /// A stream on a capture server.
     Link(Arc<MkvmLink>),
-    /// A capture card on this computer: video device id and audio device id
-    /// (empty: no audio).
-    Local { video: String, audio: String },
+    /// A capture card on this computer: video device id, audio device id
+    /// (empty: no audio), and the format to open it in (None: its best).
+    Local { video: String, audio: String, format: Option<kvms_capture::VideoFormat> },
     /// A demo host (crate::demo): the test pattern with MiSTer-Kun.
     Demo,
 }
@@ -42,7 +42,10 @@ impl VideoSource {
     fn describe(&self) -> String {
         match self {
             VideoSource::Link(link) => link.address().to_string(),
-            VideoSource::Local { video, audio } => format!("local '{video}' audio '{audio}'"),
+            VideoSource::Local { video, audio, format } => match format {
+                Some(f) => format!("local '{video}' {f} audio '{audio}'"),
+                None => format!("local '{video}' audio '{audio}'"),
+            },
             VideoSource::Demo => "demo".into(),
         }
     }
@@ -386,14 +389,14 @@ impl VideoSession {
             VideoSource::Local { .. } | VideoSource::Demo => {
                 shared.counters.lock().unwrap().state = "opening".into();
                 let recv_shared = shared.clone();
-                let (video, audio) = match source {
-                    VideoSource::Local { video, audio } => (video, audio),
-                    _ => (kvms_capture::pattern::DEMO_ID.to_string(), kvms_capture::CARD_AUDIO.to_string()),
+                let (video, audio, format) = match source {
+                    VideoSource::Local { video, audio, format } => (video, audio, format),
+                    _ => (kvms_capture::pattern::DEMO_ID.to_string(), kvms_capture::CARD_AUDIO.to_string(), None),
                 };
                 threads.push(
                     thread::Builder::new()
                         .name("capture-receive".into())
-                        .spawn(move || local::receive_loop(video, audio, recv_shared))
+                        .spawn(move || local::receive_loop(video, audio, format, recv_shared))
                         .map_err(|e| VideoError::Graphics { message: e.to_string() })?,
                 );
             }

@@ -75,6 +75,24 @@ impl fmt::Display for VideoFormat {
     }
 }
 
+impl VideoFormat {
+    /// Back from its `Display` form, "1920x1080@60.00 mjpeg" (how a host
+    /// saves the format chosen for its card).
+    pub fn parse(text: &str) -> Option<VideoFormat> {
+        let (size, rest) = text.trim().split_once('@')?;
+        let (width, height) = size.split_once('x')?;
+        let (fps, pixel) = rest.split_once(' ')?;
+        let pixel = match pixel.trim() {
+            "mjpeg" => PixelFormat::Mjpeg,
+            "nv12" => PixelFormat::Nv12,
+            "yuy2" => PixelFormat::Yuy2,
+            "bgra" => PixelFormat::Bgra,
+            _ => return None,
+        };
+        Some(VideoFormat { pixel, width: width.trim().parse().ok()?, height: height.trim().parse().ok()?, fps: fps.trim().parse().ok()? })
+    }
+}
+
 /// A video capture device.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoDevice {

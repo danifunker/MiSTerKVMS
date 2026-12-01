@@ -36,7 +36,7 @@ fn describe(e: &CaptureError) -> String {
     }
 }
 
-pub(super) fn receive_loop(video: String, audio: String, shared: Arc<Shared>) {
+pub(super) fn receive_loop(video: String, audio: String, mut format: Option<kvms_capture::VideoFormat>, shared: Arc<Shared>) {
     let stopped = || shared.stop.load(Ordering::Relaxed);
     let card_audio = is_card_audio(&audio);
     // Card audio is opened with the video and handed to the audio thread.
@@ -50,12 +50,19 @@ pub(super) fn receive_loop(video: String, audio: String, shared: Arc<Shared>) {
     let mut picture = Bgra::default();
     while !stopped() {
         let opened = if card_audio {
-            VideoCapture::open_with_audio(&video, None, Output::Bgra)
+            VideoCapture::open_with_audio(&video, format, Output::Bgra)
         } else {
-            VideoCapture::open(&video, None, Output::Bgra)
+            VideoCapture::open(&video, format, Output::Bgra)
         };
         let mut cap = match opened {
             Ok(c) => c,
+            // The format chosen for this host isn't offered (another card,
+            // new firmware): the card's best instead, rather than nothing.
+            Err(CaptureError::Format(why)) if format.is_some() => {
+                log(&format!("video: local format {} refused ({why}); using the card's best", format.unwrap()));
+                format = None;
+                continue;
+            }
             Err(e) => {
                 set_state(&shared, &describe(&e));
                 wait(&shared, RETRY);

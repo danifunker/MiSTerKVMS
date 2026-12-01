@@ -77,6 +77,7 @@ struct ProfileEditor: View {
     }
 
     private func chooseCard(_ card: CaptureCard) {
+        if profile.localVideo != card.id { profile.localFormat = "" }
         profile.localVideo = card.id
         if !card.audio.isEmpty { profile.localAudio = card.audio }
         loadJetKVMPassword()
@@ -94,7 +95,7 @@ struct ProfileEditor: View {
         guard !key.isEmpty else { return }
         let id = "jetkvm://\(key)"
         if !cards.contains(where: { $0.id == id }) {
-            cards.append(CaptureCard(id: id, name: "JetKVM (\(key))", audio: ""))
+            cards.append(CaptureCard(id: id, name: "JetKVM (\(key))", audio: "", formats: []))
         }
         profile.localVideo = id
         jetkvmAddress = ""
@@ -279,6 +280,15 @@ extension ProfileEditor {
                         }
                     }
                     .disabled(searchingCards)
+                }
+            }
+            if !isJetKVM, let card = cards.first(where: { $0.id == profile.localVideo }), !card.formats.isEmpty {
+                Picker("Format", selection: $profile.localFormat) {
+                    Text("Automatic (the card's best)").tag("")
+                    ForEach(card.formats, id: \.spec) { Text($0.label).tag($0.spec) }
+                    if !profile.localFormat.isEmpty, !card.formats.contains(where: { $0.spec == profile.localFormat }) {
+                        Text(profile.localFormat).tag(profile.localFormat)
+                    }
                 }
             }
             Picker("Audio", selection: $profile.localAudio) {
