@@ -210,7 +210,8 @@ public sealed partial class MainWindow : Window
             PlaceholderTitle.Text = _profiles.Count == 0 ? "No hosts" : "Select a host";
             PlaceholderDetail.Text = _profiles.Count == 0
                 ? "Add a MiSTer: a stream from MiSTerKVMS Capture, or a capture card on this PC."
-                : "Choose a MiSTer in the host list to connect.";
+                : HostPane.Visibility == Visibility.Visible ? "Choose a MiSTer in the host list to connect."
+                : "Show the host list (the button at the top left) and choose a MiSTer to connect.";
             return;
         }
         PlaceholderIcon.Glyph = "";
@@ -369,6 +370,8 @@ public sealed partial class MainWindow : Window
         bool show = HostPane.Visibility == Visibility.Collapsed;
         _core.Call("setHostListHidden", new { hidden = !show });
         ShowHostList(show);
+        // It says where to find the hosts.
+        RenderPlaceholder(OpenProfile, _state, _state.VideoStats?.State == "connected");
     }
 
     /// <summary>Show the host list, or fold it away and give its width to
@@ -510,7 +513,7 @@ public sealed partial class MainWindow : Window
                 TextWrapping = TextWrapping.Wrap,
                 Text = "The pointer disappears and everything you type goes to the MiSTer. To get them back, " +
                        $"press {_chordName} together and let go.\n\n" +
-                       "No such keys? The … menu's Release keys has others, and Ctrl+Alt+Del, then Esc, always gets them back.\n\n" +
+                       "No such keys? Release keys in the ⋮ menu at the top right has others, and Ctrl+Alt+Del, then Esc, always gets them back.\n\n" +
                        "F12 opens the MiSTer menu. Clicking the picture captures again.",
             },
             PrimaryButtonText = "Capture",
@@ -800,7 +803,7 @@ public sealed partial class MainWindow : Window
     /// <summary>The release chord as the keyboard labels it ("Right Win + Right Alt").</summary>
     private string _chordName = "Right Win + Right Alt";
 
-    /// <summary>The … menu's Release keys: the chords to choose from.</summary>
+    /// <summary>The app menu's Release keys: the chords to choose from.</summary>
     private void BuildReleaseKeysMenu()
     {
         string current = _core.Call<string>("releaseChord");

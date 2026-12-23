@@ -609,4 +609,16 @@ mod tests {
         after.reset_learned_if_mouse_changed(&before);
         assert_eq!((after.cursor_gain, after.cursor_lag_ms), (0.0, 80.0));
     }
+
+    /// Settings files from before the host list could be hidden show it.
+    #[test]
+    fn hidden_host_list_is_remembered() {
+        let path = std::env::temp_dir().join(format!("kvms-host-list-{}.json", std::process::id()));
+        std::fs::write(&path, r#"{"statsPinned": true}"#).unwrap();
+        let store = ProfileStore::open(path.clone());
+        assert!(store.data().stats_pinned && !store.data().host_list_hidden);
+        store.change(|d| d.host_list_hidden = true);
+        assert!(ProfileStore::open(path.clone()).data().host_list_hidden);
+        let _ = std::fs::remove_file(path);
+    }
 }
