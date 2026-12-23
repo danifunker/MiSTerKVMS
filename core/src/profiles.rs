@@ -320,6 +320,8 @@ pub struct AppData {
     /// Capture keyboard and mouse as soon as a host connects. Off, a host
     /// connects for watching: clicking the picture or Capture captures.
     pub auto_capture: bool,
+    /// The host list is folded away, so the picture has the whole window.
+    pub host_list_hidden: bool,
     /// The keys that give the keyboard and mouse back from capture.
     pub release_chord: crate::input::ReleaseChord,
     /// The identity each capture server host answered with first (host id
@@ -338,6 +340,7 @@ impl Default for AppData {
             stats_on_change: false,
             screenshot_stamp: true,
             auto_capture: false,
+            host_list_hidden: false,
             release_chord: Default::default(),
             server_keys: Default::default(),
         }
@@ -605,5 +608,17 @@ mod tests {
         let mut after = HostProfile { mouse_sensitivity: 2.0, ..before.clone() };
         after.reset_learned_if_mouse_changed(&before);
         assert_eq!((after.cursor_gain, after.cursor_lag_ms), (0.0, 80.0));
+    }
+
+    /// Settings files from before the host list could be hidden show it.
+    #[test]
+    fn hidden_host_list_is_remembered() {
+        let path = std::env::temp_dir().join(format!("kvms-host-list-{}.json", std::process::id()));
+        std::fs::write(&path, r#"{"statsPinned": true}"#).unwrap();
+        let store = ProfileStore::open(path.clone());
+        assert!(store.data().stats_pinned && !store.data().host_list_hidden);
+        store.change(|d| d.host_list_hidden = true);
+        assert!(ProfileStore::open(path.clone()).data().host_list_hidden);
+        let _ = std::fs::remove_file(path);
     }
 }
