@@ -30,7 +30,7 @@ The JetKVM's own login is plain HTTP on the LAN; that's the device (its web page
 
 **Sound:**
 - **JetKVM Mini:** has no HDMI audio capture. Take the MiSTer's analog out to a line-in on the capture PC or this computer and choose that as the host's or stream's audio.
-- **JetKVM v2 (optional SSH ALSA):** JetKVM v2 includes HDMI I2S capture (`/dev/snd/pcmC0D0c`, 48 kHz 16-bit stereo `S16_LE`) when Developer Mode SSH is enabled (requires JetKVM v2 kernel I2S capture support). Enable **HDMI audio over SSH ALSA** in the capture server / Linux editor, set `jetkvm_ssh_audio: true` in `local.settings.json`, or set `JETKVM_SSH_AUDIO=1` (with `audio: "card:jetkvm://<address>"`). It streams via `/userdata/bin/jetkvm-alsa-cap` if present on the device, falling back to `arecord -q -D hw:0,0 -f S16_LE -r 48000 -c 2 -t raw -`.
+- **JetKVM v2 (optional SSH ALSA):** JetKVM v2 includes HDMI I2S capture (`/dev/snd/pcmC0D0c`, 48 kHz 16-bit stereo `S16_LE`) when Developer Mode SSH is enabled (requires JetKVM v2 kernel I2S capture support). Choose "JetKVM v2 HDMI sound (over SSH)" under Audio in the Mac (not the App Store one) or Windows app, enable **HDMI audio over SSH ALSA** in the capture server / Linux editor, set `jetkvm_ssh_audio: true` in `local.settings.json`, or set `JETKVM_SSH_AUDIO=1` (with `audio: "card:jetkvm://<address>"`). It streams via `/userdata/bin/jetkvm-alsa-cap` if present on the device, falling back to `arecord -q -D hw:0,0 -f S16_LE -r 48000 -c 2 -t raw -`.
 
 ## JetKVM v2 HTTP API Token (Non-Disruptive CLI & `--peek`)
 

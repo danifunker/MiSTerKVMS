@@ -6,5 +6,6 @@ enum KVMSCore {
     static func captureCards() -> [CaptureCard] { MiSTerKVMS.captureCards() }
     static func audioInputs() -> [AudioInput] { MiSTerKVMS.audioInputs() }
     static func setJetkvmPassword(address: String, password: String) { MiSTerKVMS.setJetkvmPassword(address: address, password: password) }
+    static func setPikvmCredentials(address: String, user: String, password: String) { MiSTerKVMS.setPikvmCredentials(address: address, user: user, password: password) }
 }
 #endif

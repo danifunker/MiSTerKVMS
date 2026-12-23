@@ -47,18 +47,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.danifunker.misterkvms.core.FoundJetKvm
+import com.danifunker.misterkvms.core.FoundPiKvm
 import com.danifunker.misterkvms.core.HostProfile
 import com.danifunker.misterkvms.core.findJetkvms
+import com.danifunker.misterkvms.core.findPikvms
 import com.danifunker.misterkvms.core.newHostProfile
 import com.danifunker.misterkvms.model.JetKvmPasswords
+import com.danifunker.misterkvms.model.PiKvmLogins
+import com.danifunker.misterkvms.model.pikvmAddress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.danifunker.misterkvms.model.AppModel
 import com.danifunker.misterkvms.model.streamName
 
 /** Add a MiSTer: a stream found on the network, or one typed by address
- *  (`host[:port]/stream`) where discovery doesn't reach; or a JetKVM,
- *  straight from this phone (no capture server). */
+ *  (`host[:port]/stream`) where discovery doesn't reach; or a JetKVM
+ *  or PiKVM, straight from this phone (no capture server). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddHostView(model: AppModel, onDone: () -> Unit) {
@@ -299,6 +303,8 @@ fun AddHostView(model: AppModel, onDone: () -> Unit) {
             Button(::addJetKvm, Modifier.padding(top = 16.dp), enabled = JetKvmPasswords.key(jetkvmAddress).isNotEmpty()) {
                 Text("Add JetKVM")
             }
+
+            AddPiKvm(model, name, onDone)
         }
     }
 
@@ -325,6 +331,104 @@ fun AddHostView(model: AppModel, onDone: () -> Unit) {
             pendingAdd = null
         }
     }
+}
+
+/** A PiKVM directly: found on the network, or typed. */
+@Composable
+private fun AddPiKvm(model: AppModel, name: String, onDone: () -> Unit) {
+    val found = remember { mutableStateListOf<FoundPiKvm>() }
+    var searching by remember { mutableStateOf(true) }
+    var address by rememberSaveable { mutableStateOf("") }
+    var user by rememberSaveable { mutableStateOf(PiKvmLogins.DEFAULT_USER) }
+    var password by remember { mutableStateOf("") }
+    var mister by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        val list = withContext(Dispatchers.IO) { runCatching { findPikvms() }.getOrDefault(emptyList()) }
+        found.clear()
+        found.addAll(list)
+        searching = false
+        if (address.isEmpty() && list.size == 1) address = list[0].address
+    }
+
+    fun add() {
+        val key = PiKvmLogins.key(address)
+        if (key.isEmpty()) return
+        if (model.profiles.any { it.pikvmAddress == key }) {
+            onDone()
+            return
+        }
+        model.pikvmLogins.save(key, user, password)
+        val profile = newHostProfile().apply {
+            source = "local"
+            localVideo = "pikvm://$key"
+            localAudio = "card:pikvm://$key"
+            input = "auto"
+            misterHost = mister.trim()
+            this.name = name.trim().ifEmpty { "MiSTer (PiKVM)" }
+        }
+        model.save(profile)
+        onDone()
+    }
+
+    val addressKeys = KeyboardOptions(
+        capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)
+    Text("PiKVM, directly", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 24.dp))
+    if (searching) {
+        Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text("Looking for PiKVMs…", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 12.dp))
+        }
+    }
+    found.forEach { pikvm ->
+        Row(
+            Modifier.fillMaxWidth().clickable { address = pikvm.address }.padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(pikvm.name, Modifier.weight(1f))
+            if (PiKvmLogins.key(address) == pikvm.address) Icon(Icons.Filled.Check, "Chosen")
+        }
+    }
+    OutlinedTextField(
+        address, { address = it },
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        placeholder = { Text("PiKVM address, e.g. 192.168.1.27") },
+        singleLine = true,
+        keyboardOptions = addressKeys,
+    )
+    OutlinedTextField(
+        user, { user = it },
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        label = { Text("Username") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+    )
+    OutlinedTextField(
+        password, { password = it },
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        placeholder = { Text("Password") },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+    )
+    OutlinedTextField(
+        mister, { mister = it },
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        placeholder = { Text("MiSTer address (optional)") },
+        singleLine = true,
+        keyboardOptions = addressKeys,
+    )
+    Text(
+        "Watch and control a MiSTer through its PiKVM without a capture server: picture, sound, and its USB as the " +
+            "MiSTer's keyboard and mouse. At home only. The login is the one for the PiKVM's web page; it's encrypted " +
+            "with a key in this phone's Keystore. With the MiSTer's address (mrext Remote), the app also shows which " +
+            "core is running.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp),
+    )
+    Button(::add, Modifier.padding(top = 16.dp), enabled = PiKvmLogins.key(address).isNotEmpty()) { Text("Add PiKVM") }
 }
 
 private fun makeProfile(address: String): HostProfile =

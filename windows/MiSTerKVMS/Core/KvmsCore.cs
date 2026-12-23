@@ -127,9 +127,9 @@ public sealed class HostProfile
     public double CursorGain { get; set; }
     /// <summary>The Type Text box's speed for this host (keys per second; 0: the default).</summary>
     public double TypeSpeed { get; set; }
-    /// <summary>Keyboard and mouse: "auto" (a JetKVM's USB when the video is
-    /// one), "mrext" or "jetkvm". The JetKVM's password isn't here: it's in
-    /// Credential Manager (JetKvmPasswords).</summary>
+    /// <summary>Keyboard and mouse: "auto" (a JetKVM's or PiKVM's USB when
+    /// the video is one), "mrext", "jetkvm" or "pikvm". Their logins aren't
+    /// here: they're in Credential Manager (JetKvmPasswords, PiKvmLogins).</summary>
     public string Input { get; set; } = "auto";
 
     /// <summary>The JetKVM this host's video comes from (jetkvm://…), by address.</summary>
@@ -138,6 +138,19 @@ public sealed class HostProfile
         SourceKind == "local" && LocalVideo.StartsWith("jetkvm://", StringComparison.OrdinalIgnoreCase)
             ? JetKvmPasswords.Key(LocalVideo) is { Length: > 0 } a ? a : null
             : null;
+
+    /// <summary>The PiKVM this host's video comes from (pikvm://…, or
+    /// pikvm-ssh://… with its sound over SSH), by address.</summary>
+    [JsonIgnore]
+    public string? PiKvmAddress =>
+        SourceKind == "local" && IsPiKvm(LocalVideo) && PiKvmLogins.Key(LocalVideo) is { Length: > 0 } a ? a : null;
+
+    public static bool IsPiKvm(string video) =>
+        video.StartsWith("pikvm://", StringComparison.OrdinalIgnoreCase) || video.StartsWith("pikvm-ssh://", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>"JetKVM 192.168.1.60" or "PiKVM …", when the video comes from one.</summary>
+    [JsonIgnore]
+    public string? KvmName => JetKvmAddress is { } jet ? $"JetKVM {jet}" : PiKvmAddress is { } pi ? $"PiKVM {pi}" : null;
 
     public HostProfile Clone() => (HostProfile)MemberwiseClone();
 
@@ -169,7 +182,7 @@ public sealed class HostProfile
     public string Subtitle => SourceKind switch
     {
         "capture" => StreamName.Length > 0 ? $"Stream {StreamName}" : "No stream chosen",
-        "local" => JetKvmAddress is { } jet ? $"JetKVM {jet}" : "Capture card on this PC",
+        "local" => KvmName ?? "Capture card on this PC",
         _ => MisterHost,
     };
 }

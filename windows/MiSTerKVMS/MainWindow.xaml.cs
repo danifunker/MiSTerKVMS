@@ -112,8 +112,9 @@ public sealed partial class MainWindow : Window
     private void LoadProfiles()
     {
         _profiles = _core.Call<List<HostProfile>>("profiles");
-        // JetKVM passwords live in Credential Manager; the core needs them in memory.
+        // JetKVM and PiKVM logins live in Credential Manager; the core needs them in memory.
         JetKvmPasswords.HandTo(_core, _profiles);
+        PiKvmLogins.HandTo(_core, _profiles);
         _items = _profiles.Select(p => new HostItem(p)).ToList();
         _updatingList = true;
         HostList.ItemsSource = _items;
@@ -230,11 +231,13 @@ public sealed partial class MainWindow : Window
                 };
             return;
         }
-        PlaceholderTitle.Text = "Capture card on this PC";
+        PlaceholderTitle.Text = profile.KvmName ?? "Capture card on this PC";
         PlaceholderDetail.Text = s.VideoError ?? s.VideoStats?.State switch
         {
-            null or "opening" or "connecting" => "Opening the capture card…",
-            "no video" => "The capture card has no picture. Is the MiSTer on?",
+            null or "opening" or "connecting" => profile.KvmName is { } kvm ? $"Connecting to the {kvm}…" : "Opening the capture card…",
+            "no video" => profile.PiKvmAddress != null ? "The PiKVM has no picture. Is the MiSTer on?"
+                : profile.JetKvmAddress != null ? "The JetKVM has no picture. Is the MiSTer on, at 1080p 30 Hz for a JetKVM Mini?"
+                : "The capture card has no picture. Is the MiSTer on?",
             var other => other,
         };
     }

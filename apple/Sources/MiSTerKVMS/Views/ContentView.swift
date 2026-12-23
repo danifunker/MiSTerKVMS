@@ -9,9 +9,10 @@ struct ContentView: View {
     @EnvironmentObject private var controller: SessionController
     @State private var selection: HostProfile.ID?
     @State private var editing: HostProfile?
+    @State private var columns = NavigationSplitViewVisibility.automatic
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             GeometryReader { geo in
             List(selection: $selection) {
                 ForEach(profiles.profiles) { profile in
@@ -64,11 +65,15 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ContentUnavailableView("Select a Host", systemImage: "sidebar.left",
-                                           description: Text("Choose a MiSTer in the sidebar to connect."))
+                                           description: Text(columns == .detailOnly
+                                                             ? "Show the sidebar (the button at the top left) and choose a MiSTer to connect."
+                                                             : "Choose a MiSTer in the sidebar to connect."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
+        .onAppear { if controller.hostListHidden { columns = .detailOnly } }
+        .onChange(of: columns) { _, now in controller.setHostListHidden(now == .detailOnly) }
         .sheet(item: $editing) { profile in
             ProfileEditor(profile: profile) { saved in
                 controller.save(saved)

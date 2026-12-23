@@ -14,7 +14,7 @@ public sealed class HostEditorDialog : ContentDialog
     private static readonly (string Kind, string Label)[] Sources =
     [
         ("capture", "MiSTerKVMS Capture (a stream on the network)"),
-        ("local", "A capture card on this PC, or a JetKVM"),
+        ("local", "A capture card on this PC, a JetKVM or a PiKVM"),
     ];
     private readonly ComboBox _source = new() { Header = "Video & audio from", HorizontalAlignment = HorizontalAlignment.Stretch };
 
@@ -53,6 +53,21 @@ public sealed class HostEditorDialog : ContentDialog
     ];
     private readonly TextBox _jetkvmAddress = new() { Header = "JetKVM not listed? Its address", PlaceholderText = "192.168.1.60" };
     private readonly Button _addJetkvm = new() { Content = "Add", VerticalAlignment = VerticalAlignment.Bottom };
+    // The same for a PiKVM.
+    private readonly StackPanel _pikvmPanel = new() { Spacing = 12 };
+    private readonly TextBox _pikvmUser = new() { Header = "PiKVM username", PlaceholderText = PiKvmLogins.DefaultUser };
+    private readonly PasswordBox _pikvmPassword = new() { Header = "PiKVM password", PlaceholderText = "None" };
+    private readonly ComboBox _pikvmInput = new() { Header = "Keyboard & mouse", HorizontalAlignment = HorizontalAlignment.Stretch };
+    private static readonly (string Value, string Label)[] PiKvmInputs =
+    [
+        ("auto", "Through the PiKVM's USB (a real USB keyboard and mouse)"),
+        ("mrext", "Through mrext Remote"),
+    ];
+    private readonly TextBox _pikvmAddress = new() { Header = "PiKVM not listed? Its address", PlaceholderText = "192.168.1.27" };
+    private readonly Button _addPikvm = new() { Content = "Add", VerticalAlignment = VerticalAlignment.Bottom };
+    /// <summary>This PC's audio inputs; the chosen device's own sound is
+    /// listed before them.</summary>
+    private List<AudioInput> _audioInputs = [];
     private readonly TextBlock _misterHeader = Section("MiSTer (keyboard & mouse via mrext Remote)");
 
     // MiSTer
@@ -76,6 +91,14 @@ public sealed class HostEditorDialog : ContentDialog
     {
         _core = core;
         Profile = profile;
+        // While editing a PiKVM is one id; its sound (LocalAudio) says
+        // whether that goes over SSH, and saving puts it back in the id.
+        if (profile.PiKvmAddress is { } pikvm)
+        {
+            if (profile.LocalAudio.Length > 0 && profile.LocalVideo.StartsWith("pikvm-ssh://", StringComparison.OrdinalIgnoreCase))
+                profile.LocalAudio = $"card:pikvm-ssh://{pikvm}";
+            profile.LocalVideo = $"pikvm://{pikvm}";
+        }
         bool isNew = profile.MisterHost.Length == 0 && profile.Stream.Length == 0 && profile.LocalVideo.Length == 0;
         Title = isNew ? "Add host" : "Edit host";
         PrimaryButtonText = "Save";
@@ -97,6 +120,8 @@ public sealed class HostEditorDialog : ContentDialog
         _rawMouse.IsOn = profile.RawMouse;
         _input.ItemsSource = Inputs.Select(i => i.Label).ToList();
         _input.SelectedIndex = profile.Input == "mrext" ? 1 : 0;
+        _pikvmInput.ItemsSource = PiKvmInputs.Select(i => i.Label).ToList();
+        _pikvmInput.SelectedIndex = profile.Input == "mrext" ? 1 : 0;
 
         _source.SelectionChanged += (_, _) => ShowSource();
         // The server's name for the stream, unless one was typed (empty
@@ -110,12 +135,20 @@ public sealed class HostEditorDialog : ContentDialog
         _findCards.Click += (_, _) => FindCards();
         _card.SelectionChanged += (_, _) =>
         {
-            if (_card.SelectedItem is CaptureCard c && c.Audio.Length > 0) SelectAudio(c.Audio);
+            if (_card.SelectedItem is CaptureCard c)
+            {
+                // The device's own sound; else the input chosen before,
+                // unless that was another device's own.
+                string chosen = (_audio.SelectedItem as AudioInput)?.Id ?? "";
+                FillAudio(c.Audio.Length > 0 ? c.Audio : chosen.StartsWith("card:") ? "" : chosen);
+            }
             ShowFormats();
-            ShowJetKvm();
+            ShowKvm();
         };
-        _input.SelectionChanged += (_, _) => ShowJetKvm();
+        _input.SelectionChanged += (_, _) => ShowKvm();
         _addJetkvm.Click += (_, _) => AddJetKvm();
+        _pikvmInput.SelectionChanged += (_, _) => ShowKvm();
+        _addPikvm.Click += (_, _) => AddPiKvm();
         Opened += (_, _) => ShowSource(search: true);
         PrimaryButtonClick += (_, _) => Save();
 
@@ -129,13 +162,21 @@ public sealed class HostEditorDialog : ContentDialog
         _localPanel.Children.Add(_audio);
         _localPanel.Children.Add(_cardResult);
         _localPanel.Children.Add(SearchRow(_jetkvmAddress, null, _addJetkvm));
+        _localPanel.Children.Add(SearchRow(_pikvmAddress, null, _addPikvm));
         _localPanel.Children.Add(Caption("Only one program can use a capture card at a time: close OBS or MiSTerKVMS Capture if they have it open."));
 
         _jetkvmPanel.Children.Add(Section("JetKVM"));
         _jetkvmPanel.Children.Add(_jetkvmPassword);
         _jetkvmPanel.Children.Add(_input);
-        _jetkvmPanel.Children.Add(Caption("The password is kept in Windows Credential Manager. A JetKVM Mini only takes 1080p at 30 Hz (set it in MiSTer.ini) and has no HDMI sound: choose the input the MiSTer's sound goes to under Audio. One viewer at a time: opening the JetKVM's web page disconnects this PC."));
+        _jetkvmPanel.Children.Add(Caption("The password is kept in Windows Credential Manager. A JetKVM v2 takes 1080p at 60 Hz. A JetKVM Mini only takes 1080p at 30 Hz (set it in MiSTer.ini) and has no HDMI sound: choose the input the MiSTer's sound goes to under Audio. One viewer at a time: opening the JetKVM's web page disconnects this PC."));
         _localPanel.Children.Add(_jetkvmPanel);
+
+        _pikvmPanel.Children.Add(Section("PiKVM"));
+        _pikvmPanel.Children.Add(_pikvmUser);
+        _pikvmPanel.Children.Add(_pikvmPassword);
+        _pikvmPanel.Children.Add(_pikvmInput);
+        _pikvmPanel.Children.Add(Caption("The login is the one for the PiKVM's web page; it's kept in Windows Credential Manager. Several people can watch at once."));
+        _localPanel.Children.Add(_pikvmPanel);
 
         _misterPanel.Children.Add(_misterHeader);
         _misterPanel.Children.Add(Row(_misterHost, _misterPort, 120));
@@ -179,18 +220,28 @@ public sealed class HostEditorDialog : ContentDialog
         _misterViaServer.Visibility = kind == "capture" ? Visibility.Visible : Visibility.Collapsed;
         if (kind == "capture" && (search || _foundStreams.Count == 0)) FindStreams();
         if (kind == "local" && (search || _cards.Count == 0)) FindCards();
-        ShowJetKvm();
+        ShowKvm();
     }
 
     private string ChosenVideo => _card.SelectedItem is CaptureCard c ? c.Id : Profile.LocalVideo;
     private bool IsJetKvm => ChosenVideo.StartsWith("jetkvm://", StringComparison.OrdinalIgnoreCase);
+    private bool IsPiKvm => HostProfile.IsPiKvm(ChosenVideo);
     private string _passwordFor = "";
+    private string _pikvmLoginFor = "";
 
-    private void ShowJetKvm()
+    /// <summary>The JetKVM's or PiKVM's own settings, when one is chosen.</summary>
+    private void ShowKvm()
     {
         bool jet = Kind == "local" && IsJetKvm;
+        bool pi = Kind == "local" && IsPiKvm;
+        _pikvmPanel.Visibility = pi ? Visibility.Visible : Visibility.Collapsed;
+        if (pi && _pikvmLoginFor != ChosenVideo)
+        {
+            _pikvmLoginFor = ChosenVideo;
+            (_pikvmUser.Text, _pikvmPassword.Password) = PiKvmLogins.Load(ChosenVideo);
+        }
         _jetkvmPanel.Visibility = jet ? Visibility.Visible : Visibility.Collapsed;
-        _misterHeader.Text = jet && _input.SelectedIndex != 1
+        _misterHeader.Text = (jet && _input.SelectedIndex != 1) || (pi && _pikvmInput.SelectedIndex != 1)
             ? "MiSTer (optional: mrext Remote for the core's name)"
             : "MiSTer (keyboard & mouse via mrext Remote)";
         // Load the saved password once per JetKVM chosen.
@@ -216,7 +267,25 @@ public sealed class HostEditorDialog : ContentDialog
         }
         _card.SelectedItem = card;
         _jetkvmAddress.Text = "";
-        ShowJetKvm();
+        ShowKvm();
+    }
+
+    /// <summary>A PiKVM the scan didn't find, by address.</summary>
+    private void AddPiKvm()
+    {
+        var key = PiKvmLogins.Key(_pikvmAddress.Text);
+        if (key.Length == 0) return;
+        var id = $"pikvm://{key}";
+        var card = _cards.FirstOrDefault(c => c.Id == id);
+        if (card == null)
+        {
+            card = new CaptureCard { Id = id, Name = $"PiKVM ({key})", Audio = $"card:{id}" };
+            _cards = [.. _cards, card];
+            _card.ItemsSource = _cards;
+        }
+        _card.SelectedItem = card;
+        _pikvmAddress.Text = "";
+        ShowKvm();
     }
 
     private static TextBlock Caption(string text = "") => new()
@@ -301,7 +370,7 @@ public sealed class HostEditorDialog : ContentDialog
     private async void FindCards()
     {
         _findCards.IsEnabled = false;
-        _cardResult.Text = "Looking for capture cards and JetKVMs…";
+        _cardResult.Text = "Looking for capture cards, JetKVMs and PiKVMs…";
         List<CaptureCard> cards = [];
         List<AudioInput> audio = [];
         await Task.Run(() =>
@@ -318,11 +387,11 @@ public sealed class HostEditorDialog : ContentDialog
         _findCards.IsEnabled = true;
         _cards = cards;
         _card.ItemsSource = cards;
-        _audio.ItemsSource = new List<AudioInput> { new() { Id = "", Name = "No audio" } }.Concat(audio).ToList();
-        _card.SelectedItem = cards.FirstOrDefault(c => c.Id == Profile.LocalVideo) ?? (cards.Count == 1 ? cards[0] : null);
-        SelectAudio(Profile.LocalVideo.Length > 0 ? Profile.LocalAudio : (_card.SelectedItem as CaptureCard)?.Audio ?? "");
-        _cardResult.Text = cards.Count == 0 ? "No capture cards or JetKVMs found." : "";
-        ShowJetKvm();
+        _audioInputs = audio;
+        _card.SelectedItem = cards.FirstOrDefault(c => c.Id == Profile.LocalVideo) ?? (cards.Count == 1 && Profile.LocalVideo.Length == 0 ? cards[0] : null);
+        FillAudio(Profile.LocalVideo.Length > 0 ? Profile.LocalAudio : (_card.SelectedItem as CaptureCard)?.Audio ?? "");
+        _cardResult.Text = cards.Count == 0 ? "No capture cards, JetKVMs or PiKVMs found." : "";
+        ShowKvm();
     }
 
     /// <summary>The chosen card's sizes and frame rates, plus "Automatic";
@@ -339,10 +408,24 @@ public sealed class HostEditorDialog : ContentDialog
         _format.Visibility = card != null && card.Formats.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void SelectAudio(string id)
+    /// <summary>The sound to choose from: none, the chosen device's own,
+    /// this PC's inputs; with <paramref name="id"/> chosen.</summary>
+    private void FillAudio(string id)
     {
-        if (_audio.ItemsSource is List<AudioInput> list)
-            _audio.SelectedItem = list.FirstOrDefault(a => a.Id == id) ?? list[0];
+        var list = new List<AudioInput> { new() { Id = "", Name = "No audio" } };
+        if (IsPiKvm)
+        {
+            var key = PiKvmLogins.Key(ChosenVideo);
+            list.Add(new() { Id = $"card:pikvm://{key}", Name = "PiKVM HDMI sound" });
+            list.Add(new() { Id = $"card:pikvm-ssh://{key}", Name = "PiKVM HDMI sound, uncompressed (over SSH)" });
+        }
+        else if (IsJetKvm)
+        {
+            list.Add(new() { Id = $"card:{ChosenVideo}", Name = "JetKVM v2 HDMI sound (over SSH)" });
+        }
+        list.AddRange(_audioInputs);
+        _audio.ItemsSource = list;
+        _audio.SelectedItem = list.FirstOrDefault(a => a.Id == id) ?? list[0];
     }
 
     private void Save()
@@ -356,13 +439,20 @@ public sealed class HostEditorDialog : ContentDialog
             Profile.LocalVideo = card.Id;
             Profile.LocalFormat = card.Formats.Count > 0 ? (_format.SelectedItem as CardFormat)?.Spec ?? "" : "";
         }
-        Profile.LocalAudio = (_audio.SelectedItem as AudioInput)?.Id ?? "";
+        // Not listed yet (still looking): keep the saved one.
+        if (_audio.SelectedItem is AudioInput sound) Profile.LocalAudio = sound.Id;
         Profile.MisterHost = _misterHost.Text.Trim();
         Profile.MisterPort = double.IsNaN(_misterPort.Value) ? (ushort)8182 : (ushort)_misterPort.Value;
         Profile.MouseSensitivity = Math.Round(_sensitivity.Value, 2);
         Profile.AltClickIsMiddle = _altClick.IsChecked == true;
         Profile.RawMouse = _rawMouse.IsOn;
-        Profile.Input = Inputs[Math.Max(0, _input.SelectedIndex)].Value;
+        Profile.Input = IsPiKvm ? PiKvmInputs[Math.Max(0, _pikvmInput.SelectedIndex)].Value : Inputs[Math.Max(0, _input.SelectedIndex)].Value;
         if (Kind == "local" && IsJetKvm) JetKvmPasswords.Save(_core, Profile.LocalVideo, _jetkvmPassword.Password);
+        if (Kind == "local" && IsPiKvm)
+        {
+            PiKvmLogins.Save(_core, Profile.LocalVideo, _pikvmUser.Text, _pikvmPassword.Password);
+            if (Profile.LocalAudio.StartsWith("card:pikvm-ssh://", StringComparison.OrdinalIgnoreCase))
+                Profile.LocalVideo = Profile.LocalAudio["card:".Length..];
+        }
     }
 }

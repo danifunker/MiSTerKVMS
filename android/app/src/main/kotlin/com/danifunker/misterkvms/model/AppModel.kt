@@ -85,11 +85,13 @@ class AppModel(private val app: Application) {
     private val demoModeState = prefs.bool(Pref.DEMO_MODE, false)
     private val keys = DeviceKeystore(app)
     val jetkvmPasswords = JetKvmPasswords(app)
+    val pikvmLogins = PiKvmLogins(app)
 
     init {
         loadKeys()
-        // JetKVM passwords live in the Keystore; the core needs them in memory.
+        // JetKVM and PiKVM logins are kept encrypted; the core needs them in memory.
         jetkvmPasswords.handTo(profiles)
+        pikvmLogins.handTo(profiles)
         // A touch screen captures as soon as a host connects (D6), whatever
         // the desktop apps' Capture automatically setting says.
         core.forceAutoCapture()
@@ -111,6 +113,7 @@ class AppModel(private val app: Application) {
             ControllerEvent.PROFILES_CHANGED -> {
                 profiles = core.profiles()
                 jetkvmPasswords.handTo(profiles)
+                pikvmLogins.handTo(profiles)
                 state = core.state()
                 saveMovedKeys()
             }
@@ -527,6 +530,7 @@ val HostProfile.subtitle: String
     get() = when {
         isDemo -> "Test pattern; your input is listed on screen"
         jetkvmAddress != null -> "JetKVM $jetkvmAddress"
+        pikvmAddress != null -> "PiKVM $pikvmAddress"
         streamName.isNotEmpty() -> "Stream $streamName"
         misterHost.isNotEmpty() -> misterHost
         else -> "No stream chosen"

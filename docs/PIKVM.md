@@ -12,8 +12,11 @@ A PiKVM is a capture device with the id `pikvm://<address>` (`capture/src/pikvm.
       --video pikvm://192.168.1.27 --audio auto --mister 192.168.1.50
   ```
   The server streams 1080p60 video + HDMI audio to every app (macOS, iOS, Android, Windows, Linux).
-- **Direct, from the Linux app:** in the host editor, turn on **Use a PiKVM directly** and enter the PiKVM address, username (`admin`), and password (stored in the desktop keyring via `secret-tool`).
-- **Mac, Windows, iPhone, Android:** through the capture server. They have nowhere to enter a PiKVM login yet; the Mac and Windows card lists only show PiKVMs that have none.
+- **Direct, from every app** (on the same network as the PiKVM):
+  - Mac and Windows: "A capture card on this Mac/PC, a JetKVM or a PiKVM", then the PiKVM in the card list (or "PiKVM not listed?" with its address).
+  - iPhone and Android: "Add a MiSTer" → "PiKVM, directly" lists the PiKVMs found on the network (or type its address).
+  - Linux: in the host editor, "Use a PiKVM directly".
+  - The username is `admin` unless you changed it on the PiKVM; the password is the one for its web page.
 - **CLI & MCP:**
   - Discover PiKVMs on the LAN: `misterkvms-cli pikvms`
   - Direct probe / screenshot / HID test: `PIKVM_USER=admin PIKVM_PASSWORD=... misterkvms-cli pikvm 192.168.1.27 --save pikvm.png --key down`
@@ -24,8 +27,8 @@ A PiKVM is a capture device with the id `pikvm://<address>` (`capture/src/pikvm.
 
 PiKVM supports two 48 kHz 16-bit stereo HDMI audio transports (`card:pikvm://<address>`):
 
-1. **Janus WebRTC Opus (`janus`, default):** zero-SSH, cross-platform. Connects to `wss://<host>/janus/ws` (`janus.plugin.ustreamer`) using `str0m` and decodes 48 kHz stereo Opus in pure Rust (`mousiki`). Requires only the PiKVM web username/password.
-2. **SSH ALSA LPCM (`ssh`, optional bit-exact):** opt in via `pikvm_audio: "ssh"`, `PIKVM_AUDIO=ssh`, `pikvm-ssh://<address>`, or the capture server / Linux editor toggle. Streams uncompressed 48 kHz `S16_LE` stereo directly from `hw:tc358743,0` over `ssh root@<host>` (requires key-based SSH to PiKVM and no other process holding `hw:tc358743,0`, such as an open PiKVM WebRTC audio tab).
+1. **Janus WebRTC Opus (`janus`, default):** zero-SSH, cross-platform. Connects to `wss://<host>/janus/ws` (`janus.plugin.ustreamer`) using `str0m` and decodes 48 kHz stereo Opus in pure Rust (`mousiki`). Requires only the PiKVM web username/password. Every app can use it.
+2. **SSH ALSA LPCM (`ssh`, optional bit-exact):** opt in via `pikvm_audio: "ssh"`, `PIKVM_AUDIO=ssh`, `pikvm-ssh://<address>`, the capture server / Linux editor toggle, or "PiKVM HDMI sound, uncompressed (over SSH)" under Audio in the Mac and Windows apps. Not on iPhone or Android, or in the Mac App Store app (its sandbox can't use your SSH keys). Streams uncompressed 48 kHz `S16_LE` stereo directly from `hw:tc358743,0` over `ssh root@<host>` (requires key-based SSH to PiKVM and no other process holding `hw:tc358743,0`, such as an open PiKVM WebRTC audio tab).
 
 Audio has its own connection: if it drops while the video carries on, it reconnects by itself every few seconds.
 
@@ -34,6 +37,7 @@ Audio has its own connection: if it drops while the video carries on, it reconne
 `kvms-core` keeps credentials in memory only (`set_pikvm_credentials`):
 
 - **Linux app:** desktop keyring via `secret-tool` (`MiSTerKVMS PiKVM` / `MiSTerKVMS PiKVM User`).
+- **Mac and iPhone:** the Keychain. **Windows:** Credential Manager. **Android:** encrypted with a key in the Android Keystore.
 - **Capture server:** `capture.json` (owner-only; the setup page never reads the password back). `misterkvms-capture add` reads `PIKVM_USER` (default `admin`) and `PIKVM_PASSWORD`.
 - **CLI:** `pikvm_user`, `pikvm_password`, and `pikvm_audio` in `local.settings.json` (git-ignored), or env vars `PIKVM_USER`, `PIKVM_PASSWORD`, `PIKVM_AUDIO`.
 

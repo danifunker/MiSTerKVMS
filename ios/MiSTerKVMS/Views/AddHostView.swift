@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Add a MiSTer: a stream found on the network, or one typed by address
-/// (`host[:port]/stream`) where discovery doesn't reach; or a JetKVM,
-/// straight from this iPhone (no capture server).
+/// (`host[:port]/stream`) where discovery doesn't reach; or a JetKVM
+/// or PiKVM, straight from this iPhone (no capture server).
 struct AddHostView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -23,6 +23,12 @@ struct AddHostView: View {
     @State private var jetkvmAddress = ""
     @State private var jetkvmPassword = ""
     @State private var jetkvmMister = ""
+    // The same for a PiKVM.
+    @State private var pikvms: [FoundPiKvm] = []
+    @State private var searchingPikvms = false
+    @State private var pikvmAddress = ""
+    @State private var pikvmLogin = PiKVMLogin()
+    @State private var pikvmMister = ""
 
     var body: some View {
         NavigationStack {
@@ -125,6 +131,8 @@ struct AddHostView: View {
                 } footer: {
                     Text("Watch and control a MiSTer through its JetKVM without a capture server: its USB is the MiSTer's keyboard and mouse. One viewer at a time, at home only. The password stays in this \(Device.kind)'s Keychain. With the MiSTer's address (mrext Remote), the app also shows which core is running. A JetKVM Mini needs the MiSTer at 1080p 30 Hz and has no sound.")
                 }
+
+                pikvmSection
             }
             .navigationTitle("Add a MiSTer")
             .navigationBarTitleDisplayMode(.inline)
@@ -149,8 +157,84 @@ struct AddHostView: View {
         .onAppear {
             browser.start()
             findJetKVMs()
+            findPiKVMs()
         }
         .onDisappear { browser.stop() }
+    }
+
+    private var pikvmSection: some View {
+        Section {
+            if searchingPikvms {
+                HStack {
+                    ProgressView()
+                    Text("Looking for PiKVMs…").foregroundStyle(.secondary)
+                }
+            }
+            ForEach(pikvms, id: \.id) { found in
+                Button {
+                    pikvmAddress = found.address
+                } label: {
+                    HStack {
+                        Text(found.name)
+                        Spacer()
+                        if PiKVMLogin.key(pikvmAddress) == found.address {
+                            Image(systemName: "checkmark").foregroundStyle(.tint)
+                        }
+                    }
+                }
+                .tint(.primary)
+            }
+            TextField("PiKVM address, e.g. 192.168.1.27", text: $pikvmAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            TextField("Username", text: $pikvmLogin.user)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            SecureField("Password", text: $pikvmLogin.password)
+            TextField("MiSTer address (optional)", text: $pikvmMister)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            Button("Add PiKVM") { addPiKVM() }
+                .disabled(PiKVMLogin.key(pikvmAddress).isEmpty)
+        } header: {
+            Text("PiKVM, directly")
+        } footer: {
+            Text("Watch and control a MiSTer through its PiKVM without a capture server: picture, sound, and its USB as the MiSTer's keyboard and mouse. At home only. The login is the one for the PiKVM's web page; it stays in this \(Device.kind)'s Keychain. With the MiSTer's address (mrext Remote), the app also shows which core is running.")
+        }
+    }
+
+    private func findPiKVMs() {
+        searchingPikvms = true
+        Task.detached {
+            let found = findPikvms()
+            await MainActor.run {
+                pikvms = found
+                searchingPikvms = false
+                if pikvmAddress.isEmpty, found.count == 1 { pikvmAddress = found[0].address }
+            }
+        }
+    }
+
+    private func addPiKVM() {
+        let address = PiKVMLogin.key(pikvmAddress)
+        guard !address.isEmpty else { return }
+        guard !model.profiles.contains(where: { $0.pikvmAddress == address }) else {
+            dismiss()
+            return
+        }
+        pikvmLogin.save(for: address)
+        var profile = newHostProfile()
+        profile.source = "local"
+        profile.localVideo = "pikvm://\(address)"
+        profile.localAudio = "card:pikvm://\(address)"
+        profile.input = "auto"
+        profile.misterHost = pikvmMister.trimmingCharacters(in: .whitespaces)
+        let given = name.trimmingCharacters(in: .whitespaces)
+        profile.name = given.isEmpty ? "MiSTer (PiKVM)" : given
+        model.save(profile)
+        dismiss()
     }
 
     private func findJetKVMs() {

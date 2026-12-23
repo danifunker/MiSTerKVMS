@@ -27,8 +27,9 @@ final class ProfileStore: ObservableObject {
 
     func reload() {
         profiles = core.profiles()
-        // JetKVM passwords live in the Keychain; the core needs them in memory.
+        // JetKVM and PiKVM logins live in the Keychain; the core needs them in memory.
         JetKVMPasswords.hand(to: profiles)
+        PiKVMLogin.hand(to: profiles)
     }
 
     /// Add or replace (by id). If it's the open host, the core reconnects.
@@ -89,7 +90,7 @@ extension HostProfile {
     /// The host list's second line.
     var subtitle: String {
         switch sourceKind {
-        case "local": jetkvmAddress.map { "JetKVM \($0)" } ?? "Capture card on this Mac"
+        case "local": kvmName ?? "Capture card on this Mac"
         case "demo": "Test pattern; your input is listed on the picture"
         default:
             if !streamName.isEmpty { "Stream \(streamName)" }

@@ -13,6 +13,7 @@ struct HostSettingsView: View {
     @State private var askingName = false
     @State private var pendingAgain = false
     @State private var jetkvmPassword = ""
+    @State private var pikvmLogin = PiKVMLogin()
     @State private var input = "auto"
     @State private var misterHost = ""
 
@@ -40,6 +41,8 @@ struct HostSettingsView: View {
                     } footer: {
                         Text("The password stays in this \(Device.kind)'s Keychain. One viewer at a time: opening the JetKVM's web page disconnects this \(Device.kind).")
                     }
+                } else if let pikvm = profile?.pikvmAddress {
+                    pikvmSection(pikvm)
                 } else if let profile {
                     Section {
                         Toggle(isOn: Binding(get: { profile.useInternet || pairing }, set: { on in toggleInternet(profile, on) })) {
@@ -84,6 +87,7 @@ struct HostSettingsView: View {
                 name = profile?.name ?? ""
                 internetAddress = profile?.internetAddress ?? ""
                 if let jetkvm = profile?.jetkvmAddress { jetkvmPassword = JetKVMPasswords.load(jetkvm) }
+                if let pikvm = profile?.pikvmAddress { pikvmLogin = PiKVMLogin.load(pikvm) }
                 input = profile?.input == "mrext" ? "mrext" : "auto"
                 misterHost = profile?.misterHost ?? ""
             }
@@ -94,6 +98,27 @@ struct HostSettingsView: View {
             .nameThisIPhone(isPresented: $askingName) {
                 if let profile { startPairing(profile, again: pendingAgain) }
             }
+        }
+    }
+
+    private func pikvmSection(_ address: String) -> some View {
+        Section {
+            TextField("Username", text: $pikvmLogin.user)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            SecureField("Password", text: $pikvmLogin.password, prompt: Text("Password"))
+            Picker("Keyboard & mouse", selection: $input) {
+                Text("Through the PiKVM's USB").tag("auto")
+                Text("Through mrext Remote").tag("mrext")
+            }
+            TextField("MiSTer address (optional)", text: $misterHost)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+        } header: {
+            Text("PiKVM \(address)")
+        } footer: {
+            Text("The login is the one for the PiKVM's web page; it stays in this \(Device.kind)'s Keychain.")
         }
     }
 
@@ -132,6 +157,11 @@ struct HostSettingsView: View {
             p.internetAddress = internetAddress.trimmingCharacters(in: .whitespaces)
             if let jetkvm = p.jetkvmAddress {
                 JetKVMPasswords.save(jetkvmPassword, for: jetkvm)
+            }
+            if let pikvm = p.pikvmAddress {
+                pikvmLogin.save(for: pikvm)
+            }
+            if p.kvmName != nil {
                 p.input = input
                 p.misterHost = misterHost.trimmingCharacters(in: .whitespaces)
             }

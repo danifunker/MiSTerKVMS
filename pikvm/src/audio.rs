@@ -217,16 +217,38 @@ fn run_ssh_alsa_audio(host: &str, tx: &SyncSender<Result<AudioPcm, String>>, sto
     Ok(())
 }
 
-/// Choose a local IPv4 address reachable from `peer_ip` by connecting a UDP probe socket.
-fn local_udp_for(peer_ip: IpAddr) -> Result<(UdpSocket, SocketAddr), String> {
-    let probe = UdpSocket::bind("0.0.0.0:0").map_err(|e| format!("udp bind: {e}"))?;
-    probe.connect(SocketAddr::new(peer_ip, 9)).map_err(|e| format!("udp route probe: {e}"))?;
-    let local_ip = probe.local_addr().map_err(|e| format!("udp local_addr: {e}"))?.ip();
-    drop(probe);
+/// A UDP socket connected to `to` without an explicit bind, which the Mac
+/// App Store sandbox refuses (as in kvms-jetkvm). It only takes datagrams
+/// from `to`.
+fn connected_udp(to: SocketAddr) -> std::io::Result<UdpSocket> {
+    use socket2::{Domain, Protocol as SockProtocol, Socket, Type};
+    let socket = Socket::new(Domain::for_address(to), Type::DGRAM, Some(SockProtocol::UDP))?;
+    socket.connect(&to.into())?;
+    Ok(socket.into())
+}
 
-    let sock = UdpSocket::bind(SocketAddr::new(local_ip, 0)).map_err(|e| format!("udp bind {local_ip}: {e}"))?;
+/// The PiKVM's own UDP address among ICE `candidates`, if it's there.
+fn peer_candidate<'a>(candidates: impl Iterator<Item = &'a str>, peer: IpAddr) -> Option<SocketAddr> {
+    candidates
+        .filter_map(|c| Candidate::from_sdp_string(c.trim().strip_prefix("a=").unwrap_or(c.trim())).ok())
+        .find(|c| c.proto() == Protocol::Udp && c.addr().ip() == peer)
+        .map(|c| c.addr())
+}
+
+/// The socket for WebRTC, its address, and the one address it can talk to,
+/// if it's limited to one: where binding isn't allowed, it's connected to
+/// `remote` (the PiKVM's candidate) instead.
+fn webrtc_socket(peer_ip: IpAddr, remote: Option<SocketAddr>) -> Result<(UdpSocket, SocketAddr, Option<SocketAddr>), String> {
+    // The local address on the way to the PiKVM (nothing is sent).
+    let route = connected_udp(SocketAddr::new(peer_ip, 9)).map_err(|e| format!("udp route: {e}"))?;
+    let local_ip = route.local_addr().map_err(|e| format!("udp local_addr: {e}"))?.ip();
+    let (sock, only) = match (UdpSocket::bind(SocketAddr::new(local_ip, 0)), remote) {
+        (Ok(s), _) => (s, None),
+        (Err(_), Some(to)) => (connected_udp(to).map_err(|e| format!("udp connect {to}: {e}"))?, Some(to)),
+        (Err(e), None) => return Err(format!("udp bind {local_ip}: {e}")),
+    };
     let local = sock.local_addr().map_err(|e| format!("udp local_addr: {e}"))?;
-    Ok((sock, local))
+    Ok((sock, local, only))
 }
 
 /// How long WebRTC may take to connect.
@@ -340,7 +362,9 @@ fn run_janus_audio(
     }
 
     // 4. Build str0m PeerConnection and accept Janus's SDP offer
-    let (sock, local_addr) = local_udp_for(peer_ip)?;
+    let in_offer = offer_sdp.lines().filter(|l| l.starts_with("a=candidate:"));
+    let remote = peer_candidate(in_offer.chain(early_candidates.iter().map(String::as_str)), peer_ip);
+    let (sock, local_addr, only) = webrtc_socket(peer_ip, remote)?;
     let mut rtc = Rtc::builder().build(Instant::now());
     rtc.add_local_candidate(Candidate::host(local_addr, Protocol::Udp).map_err(|e| format!("local cand: {e}"))?);
 
@@ -466,7 +490,12 @@ fn run_janus_audio(
             match rtc.poll_output() {
                 Ok(Output::Timeout(t)) => break t,
                 Ok(Output::Transmit(t)) => {
-                    let _ = sock.send_to(&t.contents, t.destination);
+                    // A connected socket can't name a destination (macOS refuses).
+                    let _ = match only {
+                        None => sock.send_to(&t.contents, t.destination),
+                        Some(to) if to == t.destination => sock.send(&t.contents),
+                        Some(_) => Ok(0),
+                    };
                 }
                 Ok(Output::Event(Event::IceConnectionStateChange(
                     IceConnectionState::Connected | IceConnectionState::Completed,
@@ -541,6 +570,28 @@ fn run_janus_audio(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_pikvms_own_candidate() {
+        let peer: IpAddr = "192.0.2.7".parse().unwrap();
+        let lines = [
+            "a=candidate:1 1 udp 2015363327 172.17.0.1 40000 typ host",
+            "a=candidate:2 1 udp 2015363583 192.0.2.7 41234 typ host",
+        ];
+        assert_eq!(peer_candidate(lines.into_iter(), peer), Some("192.0.2.7:41234".parse().unwrap()));
+        assert_eq!(peer_candidate(lines[..1].iter().copied(), peer), None);
+    }
+
+    /// What the App Store sandbox leaves: a socket that was never bound.
+    #[test]
+    fn a_connected_socket_talks_to_its_peer() {
+        let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let sock = connected_udp(peer.local_addr().unwrap()).unwrap();
+        sock.send(b"hi").unwrap();
+        let mut buf = [0u8; 8];
+        let (n, from) = peer.recv_from(&mut buf).unwrap();
+        assert_eq!((&buf[..n], from), (&b"hi"[..], sock.local_addr().unwrap()));
+    }
 
     #[test]
     fn audio_mode_parsing() {
