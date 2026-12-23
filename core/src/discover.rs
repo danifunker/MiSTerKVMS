@@ -190,7 +190,8 @@ pub struct AudioInput {
 }
 
 /// Capture cards on this computer (for "Capture card on this computer"),
-/// then JetKVMs on this computer's networks (id `jetkvm://<address>`).
+/// then JetKVMs and PiKVMs on this computer's networks (ids
+/// `jetkvm://<address>`, `pikvm://<address>`).
 /// Takes about a second for the network scan; call it off the main thread.
 #[uniffi::export]
 pub fn capture_cards() -> Vec<CaptureCard> {
@@ -211,9 +212,7 @@ pub fn capture_cards() -> Vec<CaptureCard> {
         (find_jetkvms(), pikvms.join().unwrap_or_default())
     });
     cards.extend(jetkvms.into_iter().map(|j| CaptureCard { id: j.id, name: j.name, audio: String::new(), formats: Vec::new() }));
-    // Only PiKVMs without a login: the pickers that show this list (Mac,
-    // Windows) have nowhere to enter one yet. Linux has a PiKVM section.
-    cards.extend(pikvms.into_iter().filter(|p| !p.auth_required).map(|p| CaptureCard {
+    cards.extend(pikvms.into_iter().map(|p| CaptureCard {
         audio: format!("card:pikvm://{}", p.address),
         id: p.id,
         name: p.name,

@@ -1,6 +1,6 @@
 # MiSTerKVMS privacy policy
 
-Effective 20 November 2026.
+Effective 23 December 2026.
 
 This policy covers the MiSTerKVMS apps distributed through app stores: the
 iPhone app, the Mac App Store app and the Android app. They're free, open
@@ -42,8 +42,11 @@ keyboard and mouse input. To do that the apps connect to:
   password, if it has one), receives the MiSTer's picture and sends your
   keyboard and mouse input to it, which passes them to the MiSTer over USB.
   Nothing else goes to it.
+- **Your PiKVM**, if you add one directly: the same, with its username and
+  password, and the MiSTer's sound too.
 - **Your local network**, to find capture servers (Bonjour / DNS-SD) and
-  JetKVMs (by asking each address on your network whether it's a JetKVM).
+  JetKVMs and PiKVMs (by asking each address on your network whether it's
+  one).
   This only looks on the network you're on.
 
 When you turn on **Use over the internet** for a MiSTer (iPhone and
@@ -67,7 +70,9 @@ place. The Mac App Store app's direct connection to a MiSTer (mrext Remote)
 isn't encrypted: mrext doesn't offer that, and it stays on your network. A
 JetKVM's picture and input are encrypted (WebRTC), but its login, password
 included, is plain HTTP on your network: that's how the JetKVM works (its
-own web page does the same).
+own web page does the same). A PiKVM's connection is encrypted (HTTPS, and
+WebRTC for its sound), but it makes its own certificate, so the app can't check
+that it's really your PiKVM answering.
 
 ## Removing a device from your capture computer
 
@@ -123,10 +128,10 @@ The files are yours: they stay on your device unless you share them.
   iCloud Keychain or restored onto another iPhone. On Android they're
   encrypted with a key held in the Android Keystore, and the app's data
   isn't backed up or moved to another device.
-- The passwords of JetKVMs you add directly, kept the same way: on iPhone in
+- The passwords of JetKVMs and logins of PiKVMs you add directly, kept the same way: on iPhone in
   the Keychain for this device only, on Android encrypted with a key in the
   Android Keystore, on the Mac in your Keychain. They're sent only to that
-  JetKVM, to log in.
+  device, to log in.
 - Recordings and screenshots you saved on the Mac, where you chose.
 - On the Mac, a log file of what the app did (connections, your MiSTers'
   names and addresses, errors), so problems can be looked into. It never
@@ -142,7 +147,7 @@ Recordings and screenshots you saved stay wherever you put them.
 ## Permissions
 
 - **iPhone:** Local Network, which iOS asks for the first time the app looks
-  for or connects to capture servers or JetKVMs. Nothing else.
+  for or connects to capture servers, JetKVMs or PiKVMs. Nothing else.
 - **Android:** network access only (internet, network state, and Wi-Fi
   multicast, which Android needs before version 14 to find capture servers
   on your network). No location, contacts, camera, microphone or storage

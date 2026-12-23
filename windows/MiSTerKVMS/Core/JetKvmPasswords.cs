@@ -24,9 +24,12 @@ public static class JetKvmPasswords
         return a.TrimEnd('/').ToLowerInvariant();
     }
 
-    public static string Load(string address)
+    public static string Load(string address) => LoadSecret(Prefix + Key(address));
+
+    /// <summary>A generic credential's text ("" if there is none).</summary>
+    internal static string LoadSecret(string target)
     {
-        if (!CredRead(Prefix + Key(address), CRED_TYPE_GENERIC, 0, out var ptr)) return "";
+        if (!CredRead(target, CRED_TYPE_GENERIC, 0, out var ptr)) return "";
         try
         {
             var cred = Marshal.PtrToStructure<Credential>(ptr);
@@ -44,14 +47,20 @@ public static class JetKvmPasswords
     /// <summary>Save (or, empty, delete) the password and hand it to the core.</summary>
     public static void Save(KvmsCore core, string address, string password)
     {
-        string target = Prefix + Key(address);
-        if (password.Length == 0)
+        SaveSecret(Prefix + Key(address), Key(address), password);
+        Hand(core, address, password);
+    }
+
+    /// <summary>Save (or, empty, delete) a generic credential.</summary>
+    internal static void SaveSecret(string target, string user, string secret)
+    {
+        if (secret.Length == 0)
         {
             CredDelete(target, CRED_TYPE_GENERIC, 0);
         }
         else
         {
-            var bytes = Encoding.UTF8.GetBytes(password);
+            var bytes = Encoding.UTF8.GetBytes(secret);
             var blob = Marshal.AllocHGlobal(bytes.Length);
             try
             {
@@ -63,16 +72,15 @@ public static class JetKvmPasswords
                     CredentialBlobSize = bytes.Length,
                     CredentialBlob = blob,
                     Persist = CRED_PERSIST_LOCAL_MACHINE,
-                    UserName = Key(address),
+                    UserName = user,
                 };
-                if (!CredWrite(ref cred, 0)) Log.Write($"JetKVM password for {Key(address)}: not saved ({Marshal.GetLastWin32Error()})");
+                if (!CredWrite(ref cred, 0)) Log.Write($"{target}: not saved ({Marshal.GetLastWin32Error()})");
             }
             finally
             {
                 Marshal.FreeHGlobal(blob);
             }
         }
-        Hand(core, address, password);
     }
 
     /// <summary>At start-up and when hosts change: the core gets every JetKVM

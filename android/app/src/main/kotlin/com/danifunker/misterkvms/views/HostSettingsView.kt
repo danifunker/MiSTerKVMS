@@ -38,6 +38,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.danifunker.misterkvms.model.jetkvmAddress
+import com.danifunker.misterkvms.model.pikvmAddress
 import androidx.compose.ui.unit.dp
 import com.danifunker.misterkvms.core.HostProfile
 import com.danifunker.misterkvms.model.AppModel
@@ -58,6 +59,10 @@ fun HostSettingsView(model: AppModel, hostId: String, onDone: () -> Unit) {
     var pendingAgain by rememberSaveable { mutableStateOf(false) }
     val jetkvm = profile?.jetkvmAddress
     var jetkvmPassword by remember { mutableStateOf(jetkvm?.let { model.jetkvmPasswords.load(it) } ?: "") }
+    val pikvm = profile?.pikvmAddress
+    val pikvmLogin = remember { pikvm?.let { model.pikvmLogins.load(it) } }
+    var pikvmUser by remember { mutableStateOf(pikvmLogin?.user ?: "") }
+    var pikvmPassword by remember { mutableStateOf(pikvmLogin?.password ?: "") }
     var viaMrext by rememberSaveable { mutableStateOf(profile?.input == "mrext") }
     var misterHost by rememberSaveable { mutableStateOf(profile?.misterHost ?: "") }
     val scope = rememberCoroutineScope()
@@ -94,6 +99,11 @@ fun HostSettingsView(model: AppModel, hostId: String, onDone: () -> Unit) {
             p.internetAddress = internetAddress.trim()
             if (jetkvm != null) {
                 model.jetkvmPasswords.save(jetkvm, jetkvmPassword)
+            }
+            if (pikvm != null) {
+                model.pikvmLogins.save(pikvm, pikvmUser, pikvmPassword)
+            }
+            if (jetkvm != null || pikvm != null) {
                 p.input = if (viaMrext) "mrext" else "auto"
                 p.misterHost = misterHost.trim()
             }
@@ -137,6 +147,39 @@ fun HostSettingsView(model: AppModel, hostId: String, onDone: () -> Unit) {
                 Text(
                     "Off: keyboard and mouse go through the JetKVM's USB. The password is encrypted with a key in this " +
                         "phone's Keystore. One viewer at a time: opening the JetKVM's web page disconnects this phone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            } else if (profile != null && pikvm != null) {
+                Heading("PiKVM $pikvm")
+                OutlinedTextField(
+                    pikvmUser, { pikvmUser = it },
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    label = { Text("Username") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+                )
+                OutlinedTextField(
+                    pikvmPassword, { pikvmPassword = it },
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                )
+                SwitchRow("Keyboard & mouse through mrext Remote", viaMrext) { viaMrext = it }
+                OutlinedTextField(
+                    misterHost, { misterHost = it },
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    placeholder = { Text("MiSTer address (optional)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+                )
+                Text(
+                    "Off: keyboard and mouse go through the PiKVM's USB. The login is the one for the PiKVM's web page; " +
+                        "it's encrypted with a key in this phone's Keystore.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp),

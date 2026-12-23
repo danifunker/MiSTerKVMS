@@ -225,7 +225,7 @@ private struct VideoPlaceholder: View {
 
     private var title: String {
         switch profile.sourceKind {
-        case "local": profile.jetkvmAddress.map { "JetKVM \($0)" } ?? "Capture card on this Mac"
+        case "local": profile.kvmName ?? "Capture card on this Mac"
         case "demo": "Demo"
         default:
             if !profile.streamName.isEmpty { profile.streamName }
@@ -243,8 +243,9 @@ private struct VideoPlaceholder: View {
             if let error = controller.videoError { return error }
             switch state {
             case nil, "opening", "connecting":
-                return profile.jetkvmAddress == nil ? "Opening the capture card…" : "Connecting to the JetKVM…"
+                return profile.kvmName.map { "Connecting to the \($0)…" } ?? "Opening the capture card…"
             case "no video":
+                if profile.pikvmAddress != nil { return "The PiKVM has no picture. Is the MiSTer on?" }
                 return profile.jetkvmAddress == nil
                     ? "The capture card has no picture. Is the MiSTer on?"
                     : "The JetKVM has no picture. Is the MiSTer on, at 1080p 30 Hz for a JetKVM Mini?"

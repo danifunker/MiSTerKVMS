@@ -13,7 +13,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use kvms_core::controller::{Controller, ControllerEvent, ControllerObserver, ControllerState};
 use kvms_core::keymap::linux_to_hid;
-use kvms_core::profiles::HostProfile;
+use kvms_core::profiles::{HostProfile, SourceKind};
 use kvms_core::video::{FrameOutput, NativeSurface, ScaleMode};
 use kvms_core::{ConnectionState, KeyResult, MouseButton};
 
@@ -95,6 +95,8 @@ pub struct Ui {
     frame_pending: Arc<AtomicBool>,
     toasts: adw::ToastOverlay,
     host_list: gtk::ListBox,
+    /// The host list beside the session; it can be hidden.
+    split: adw::OverlaySplitView,
     rows: RefCell<HashMap<String, HostRow>>,
     /// No hosts yet: what to do, in the session area (the list stays empty).
     no_hosts: adw::StatusPage,
@@ -153,7 +155,8 @@ impl Ui {
         if std::env::args().any(|a| a == "--auto-capture") {
             core.force_auto_capture();
         }
-        core.set_host_previews(true);
+        // Hidden, the hosts' pictures aren't fetched.
+        core.set_host_previews(!core.host_list_hidden());
         kvms_core::log(&format!("settings: {}", core.settings_path()));
 
         // Sidebar: hosts.
@@ -184,6 +187,11 @@ impl Ui {
         let title = adw::WindowTitle::new("MiSTerKVMS", "");
         let header = adw::HeaderBar::new();
         header.set_title_widget(Some(&title));
+        let list_button = gtk::ToggleButton::new();
+        list_button.set_icon_name("sidebar-show-symbolic");
+        list_button.set_tooltip_text(Some("Show or hide the host list"));
+        list_button.set_active(!core.host_list_hidden());
+        header.pack_start(&list_button);
         let menu_button = gtk::Button::with_label("F12 Menu");
         menu_button.set_action_name(Some("win.mister-menu"));
         menu_button.set_tooltip_text(Some("Sends F12, which opens the MiSTer menu (OSD). You can also press F12 while capturing."));
@@ -372,6 +380,7 @@ impl Ui {
         split.set_content(Some(&content));
         split.set_min_sidebar_width(220.0);
         split.set_max_sidebar_width(280.0);
+        list_button.bind_property("active", &split, "show-sidebar").bidirectional().sync_create().build();
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&split));
 
@@ -391,6 +400,7 @@ impl Ui {
             frame_pending,
             toasts,
             host_list,
+            split,
             rows: RefCell::new(HashMap::new()),
             no_hosts,
             profiles: RefCell::new(Vec::new()),
@@ -450,6 +460,15 @@ impl Ui {
         let core = self.core.clone();
         self.video.connect_resized(move |w, h, scale| {
             core.attach_surface(NativeSurface::Offscreen, w, h, scale);
+        });
+
+        self.split.connect_show_sidebar_notify(|split| {
+            let Some(ui) = ui() else { return };
+            let shown = split.shows_sidebar();
+            ui.core.set_host_list_hidden(!shown);
+            ui.core.set_host_previews(shown);
+            // It says where to find the hosts.
+            ui.render();
         });
 
         self.host_list.connect_row_selected(|_, row| {
@@ -991,7 +1010,25 @@ impl Ui {
         let hint = if connected && !s.capturing { "\n\nClick here to capture keyboard and mouse" } else { "" };
         let (title, detail) = match profile {
             None if self.profiles.borrow().is_empty() => ("Add a host to get started".to_string(), String::new()),
+            None if !self.split.shows_sidebar() => (
+                "Select a Host".to_string(),
+                "Show the host list (the button at the top left) and choose a MiSTer to connect.".to_string(),
+            ),
             None => ("Select a Host".to_string(), "Choose a MiSTer in the sidebar to connect.".to_string()),
+            // A card here, or a JetKVM or PiKVM directly: no stream.
+            Some(p) if p.source_kind() == SourceKind::Local => {
+                let kvm = p.jetkvm_address().map(|a| format!("JetKVM {a}")).or_else(|| p.pikvm_address().map(|a| format!("PiKVM {a}")));
+                let detail = match (&s.video_error, s.video_stats.as_ref().map(|v| v.state.as_str())) {
+                    (Some(e), _) => sentence(e),
+                    (None, None | Some("connecting") | Some("opening")) => match &kvm {
+                        Some(k) => format!("Connecting to the {k}…"),
+                        None => "Opening the capture card…".to_string(),
+                    },
+                    (None, Some("no video")) => "No picture. Is the MiSTer on?".to_string(),
+                    (None, Some(other)) => sentence(other),
+                };
+                (kvm.unwrap_or_else(|| "Capture card on this computer".to_string()), detail)
+            }
             // No stream yet: the core says why (none chosen, or still
             // looking for the one that shows this MiSTer).
             Some(p) if p.stream.trim().is_empty() => (

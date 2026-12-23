@@ -29,7 +29,7 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>MiSTerKVMS connects to your MiSTer and capture PC on the local network to send keyboard and mouse input and receive video.</string>
+	<string>MiSTerKVMS connects to your MiSTer, capture PC, JetKVM or PiKVM on the local network to send keyboard and mouse input and receive video.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>MiSTerKVMS shows the picture from a capture card connected to this Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>

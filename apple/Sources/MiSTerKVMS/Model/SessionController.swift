@@ -47,8 +47,17 @@ final class SessionController: ObservableObject {
         if CommandLine.arguments.contains("--auto-capture") {
             core.forceAutoCapture()
         }
-        core.setHostPreviews(on: true)
+        core.setHostPreviews(on: !core.hostListHidden())
         refreshPreviews()
+    }
+
+    /// Whether the sidebar was hidden when the app last ran.
+    var hostListHidden: Bool { core.hostListHidden() }
+
+    /// Remember it; hidden, the hosts' pictures aren't fetched.
+    func setHostListHidden(_ hidden: Bool) {
+        core.setHostListHidden(hidden: hidden)
+        core.setHostPreviews(on: !hidden)
     }
 
     // MARK: - State
